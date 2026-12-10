@@ -56,6 +56,63 @@ function isPublicHttpsOrigin(origin) {
   }
 }
 
+function compactSourceUrl(rawUrl) {
+  const full = cleanText(rawUrl, 2048);
+  if (!full) return "";
+  if (full.length <= 200) return full;
+  try {
+    const parsed = new URL(full);
+    const base = `${parsed.origin}${parsed.pathname}`;
+    if (base.length <= 200) return base;
+  } catch {
+    // ignore invalid URL
+  }
+  return full.slice(0, 200);
+}
+
+const PAGVEO_METADATA_KEYS = [
+  "offer",
+  "orderRef",
+  "createdAt",
+  "external_id",
+  "tk_id",
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_content",
+  "utm_term",
+  "utm_id",
+  "src",
+  "sck",
+  "fbclid",
+  "fbp",
+  "fbc",
+  "gclid",
+  "gbraid",
+  "wbraid",
+  "ttclid",
+  "tblci",
+  "ttp",
+  "twclid",
+  "epik",
+  "click_id",
+  "clientIp",
+  "userAgent",
+  "event_source_url",
+];
+
+function buildPagveoMetadata(tracking) {
+  const result = {};
+  for (const key of PAGVEO_METADATA_KEYS) {
+    if (Object.keys(result).length >= 20) break;
+    const raw = key === "event_source_url"
+      ? compactSourceUrl(tracking[key])
+      : cleanText(tracking[key], 200);
+    if (raw) result[key] = raw;
+  }
+  return result;
+}
+
 export async function onRequestPost(context) {
   const { request } = context;
 
@@ -82,22 +139,22 @@ export async function onRequestPost(context) {
     const orderRef = cleanText(body.eid, 80) || `order_${Date.now()}`;
     const validCpf = isValidCpf(cpf);
     const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    const validPhone = phone.length >= 10 && phone.length <= 15;
     const usedCustomerFallback =
-      name.length < 3 || !validCpf || !validEmail || phone.length < 10;
+      name.length < 3 || !validCpf || !validEmail || !validPhone;
 
+    const fallbackEmail = `cliente.${orderRef.replace(/[^a-zA-Z0-9]/g, "").slice(0, 48)}@superatendimento.app`;
     if (name.length < 3) name = "Cliente Superatendimento";
     if (!validCpf) cpf = "00000000191";
-    if (!validEmail) {
-      email = `cliente.${orderRef.replace(/[^a-zA-Z0-9]/g, "").slice(0, 48)}@superatendimento.app`;
-    }
-    if (phone.length < 10) phone = "11999999999";
+    if (!validEmail) email = fallbackEmail;
+    if (!validPhone) phone = "11999999999";
 
     const baseUrl = new URL(request.url).origin;
 
     const buyerIp = cleanText(clientIp(request), 128);
     const buyerUserAgent = cleanText(request.headers && request.headers.get("user-agent"), 512);
 
-    const metadata = {
+    const tracking = {
       offer: upKey,
       orderRef,
       customerFallback: usedCustomerFallback ? "true" : "false",
@@ -115,9 +172,6 @@ export async function onRequestPost(context) {
       fbc: cleanText(body.fbc, 255),
       external_id: cleanText(body.eid, 160),
       event_source_url: cleanText(body.sourceUrl, 2048),
-    };
-
-    const extraTracking = {
       tk_id: cleanText(utms.tk_id || body.tk_id, 160),
       gclid: cleanText(utms.gclid, 255),
       gbraid: cleanText(utms.gbraid, 255),
@@ -131,9 +185,8 @@ export async function onRequestPost(context) {
       clientIp: buyerIp,
       userAgent: buyerUserAgent,
     };
-    for (const [k, v] of Object.entries(extraTracking)) {
-      if (v) metadata[k] = v;
-    }
+
+    const pagveoMetadata = buildPagveoMetadata(tracking);
 
     const externalId = `${upKey}_${orderRef}_${Date.now().toString(36)}`
       .replace(/[^a-zA-Z0-9-_:.]/g, "")
@@ -150,7 +203,7 @@ export async function onRequestPost(context) {
       description: cleanText(product.name, 140),
       external_id: externalId,
       expires_in: 86400,
-      metadata,
+      metadata: pagveoMetadata,
     };
 
     if (isPublicHttpsOrigin(baseUrl)) {
@@ -167,11 +220,36 @@ export async function onRequestPost(context) {
         body: JSON.stringify(cashinPayload),
       });
     } catch (firstError) {
-      if (cashinPayload.webhook_url && firstError && firstError.providerCode === "invalid_webhook_url") {
-        const retryPayload = { ...cashinPayload };
-        delete retryPayload.webhook_url;
-        const retryExternalId = `${externalId}_nw`.slice(0, 100);
-        retryPayload.external_id = retryExternalId;
+      const code = firstError && firstError.providerCode;
+      const details = Array.isArray(firstError && firstError.providerDetails)
+        ? firstError.providerDetails
+        : [];
+      const hasFieldError = (prefix) => details.some((d) => String((d && d.field) || "").startsWith(prefix));
+
+      if (code === "invalid_webhook_url" || code === "validation_error") {
+        const retryExternalId = `${externalId}_rt`.slice(0, 100);
+        const retryPayload = {
+          ...cashinPayload,
+          external_id: retryExternalId,
+          payer: { ...cashinPayload.payer },
+          metadata: { ...cashinPayload.metadata },
+        };
+
+        if (code === "invalid_webhook_url" || hasFieldError("webhook_url")) {
+          delete retryPayload.webhook_url;
+        }
+        if (hasFieldError("metadata")) {
+          retryPayload.metadata = {
+            offer: upKey,
+            orderRef: cleanText(orderRef, 120),
+            createdAt: tracking.createdAt,
+          };
+        }
+        if (hasFieldError("payer.name")) retryPayload.payer.name = "Cliente Superatendimento";
+        if (hasFieldError("payer.document")) retryPayload.payer.document = "00000000191";
+        if (hasFieldError("payer.email")) retryPayload.payer.email = fallbackEmail;
+        if (hasFieldError("payer.phone")) retryPayload.payer.phone = "11999999999";
+
         transaction = await pagveoRequest("/cashins", {
           method: "POST",
           headers: {
@@ -199,8 +277,8 @@ export async function onRequestPost(context) {
           status: "waiting_payment",
           product: { id: upKey, ...product },
           customer: { name, email, phone, document: cpf },
-          tracking: metadata,
-          createdAt: metadata.createdAt,
+          tracking,
+          createdAt: tracking.createdAt,
           ip: buyerIp,
         })),
       },
@@ -212,8 +290,8 @@ export async function onRequestPost(context) {
           transactionId: txnId,
           product: { id: upKey, ...product },
           customer: { name, email, phone, document: cpf },
-          tracking: metadata,
-          saleDate: metadata.createdAt,
+          tracking,
+          saleDate: tracking.createdAt,
           ip: buyerIp,
           userAgent: buyerUserAgent,
         })),
@@ -225,11 +303,11 @@ export async function onRequestPost(context) {
       email,
       phone,
       document: cpf,
-      externalId: metadata.external_id || orderRef,
-      fbp: metadata.fbp,
-      fbc: metadata.fbc,
+      externalId: tracking.external_id || orderRef,
+      fbp: tracking.fbp,
+      fbc: tracking.fbc,
     };
-    const sourceUrl = metadata.event_source_url;
+    const sourceUrl = tracking.event_source_url;
     const initiateCheckoutId = cleanText(body.icEventId, 160);
     const leadId = cleanText(body.leadEventId, 160);
     if (/^[a-zA-Z0-9._:-]+$/.test(initiateCheckoutId)) {
@@ -280,6 +358,7 @@ export async function onRequestPost(context) {
       statusCode,
       providerStatus: error.providerStatus || null,
       providerCode: error.providerCode || null,
+      providerDetails: error.providerDetails || null,
       message: error.message || "pix_failed",
     }));
     return sendJson(statusCode, {

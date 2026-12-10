@@ -90,6 +90,9 @@ export async function pagveoRequest(path, options = {}) {
       error.statusCode = response.status >= 500 ? 502 : response.status;
       error.providerStatus = response.status;
       error.providerCode = (data && data.error && data.error.code) || null;
+      error.providerDetails = (data && data.error && Array.isArray(data.error.details))
+        ? data.error.details
+        : null;
       throw error;
     }
     return data;
