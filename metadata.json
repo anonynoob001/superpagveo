@@ -1,0 +1,6 @@
+{
+  "name": "SuperSim",
+  "description": "SuperSim web funnel and PIX payment API migrated from GitHub.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
