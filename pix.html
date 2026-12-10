@@ -641,6 +641,41 @@
             confirmBtn.onclick = generatePix;
         }
 
+        function collectTracking() {
+            var stored = {}, durable = {}, tkVisit = null;
+            try { stored = JSON.parse(sessionStorage.getItem("_utms") || "{}"); } catch (e) {}
+            try { durable = JSON.parse(localStorage.getItem("_utms") || "{}"); } catch (e) {}
+            try {
+                var raw = localStorage.getItem("trackou_visit");
+                if (raw) tkVisit = JSON.parse(raw);
+                if (!tkVisit) {
+                    for (var i = 0; i < localStorage.length; i++) {
+                        var k = localStorage.key(i);
+                        if (k && k.indexOf("trackou_visit_") === 0) {
+                            tkVisit = JSON.parse(localStorage.getItem(k) || "null");
+                            if (tkVisit) break;
+                        }
+                    }
+                }
+            } catch (e) {}
+            var tkParams = (tkVisit && tkVisit.p && typeof tkVisit.p === "object") ? tkVisit.p : {};
+            function ck(n) {
+                var m = document.cookie.match("(^|;)\\s*" + n + "\\s*=\\s*([^;]+)");
+                return m ? decodeURIComponent(m.pop()) : null;
+            }
+            var utms = {};
+            ["src", "sck", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id", "fbclid", "gclid", "gbraid", "wbraid", "ttclid", "tblci", "tbclid", "twclid", "epik", "click_id"].forEach(function (k) {
+                utms[k] = urlParams.get(k) || stored[k] || durable[k] || tkParams[k] || ck(k) || ck("utmify_" + k) || null;
+            });
+            utms.tk_id = urlParams.get("tk_id") || stored.tk_id || durable.tk_id || (tkVisit && tkVisit.id) || null;
+            utms.ttp = ck("_ttp") || null;
+            var fbclid = utms.fbclid || localStorage.getItem("fbclid") || sessionStorage.getItem("_fbclid") || null;
+            var fbp = ck("_fbp");
+            var fbc = ck("_fbc") || (fbclid ? ("fb.1." + Date.now() + "." + fbclid) : null);
+            var eid = localStorage.getItem("_extid") || "";
+            return { utms: utms, fbclid: fbclid, fbp: fbp, fbc: fbc, eid: eid };
+        }
+
         function generatePix() {
             confirmBtn.classList.remove("retry", "waiting");
             confirmBtn.onclick = null;
@@ -648,12 +683,19 @@
             qrcodeEl.innerHTML = '<div class="qr-spinner"></div>';
             pixCodeEl.textContent = "Gerando PIX...";
 
+            var tracking = collectTracking();
             var payload = {
                 upKey: upKey,
                 nome: getFunnelData("nome", ["nome", "name"]),
                 cpf: getFunnelData("cpf", ["cpf", "document"]),
                 email: getFunnelData("email", ["email"]),
-                phone: getFunnelData("telefone", ["telefone", "telephone", "phone"]) || localStorage.getItem("telephone") || localStorage.getItem("telefone_api") || ""
+                phone: getFunnelData("telefone", ["telefone", "telephone", "phone"]) || localStorage.getItem("telephone") || localStorage.getItem("telefone_api") || "",
+                utms: tracking.utms,
+                fbclid: tracking.fbclid,
+                fbp: tracking.fbp,
+                fbc: tracking.fbc,
+                eid: tracking.eid,
+                sourceUrl: window.location.href
             };
 
             fetch("/api/pix", {

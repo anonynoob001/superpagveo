@@ -1,5 +1,6 @@
 import { PRODUCTS, cleanDigits, cleanText } from "./pagveo.js";
 import { buildUtmifyOrder, clientIp, sendUtmifyOrder } from "./utmify.js";
+import { buildTrackouSale, sendTrackouSale } from "./trackou.js";
 import { sendMetaEvent } from "./meta.js";
 
 export function customerFromTransaction(transaction, fallback = {}) {
@@ -48,6 +49,11 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
     return { synced: false, reason: "missing_order_context" };
   }
 
+  const resolvedIp = cleanText(metadata.clientIp, 128) || clientIp(request);
+  const resolvedUa = cleanText(metadata.userAgent, 512)
+    || cleanText(request && request.headers && request.headers.get("user-agent"), 512);
+  const approvedAt = metadata.payment_date || transaction.paid_at || transaction.updatedAt || fallback.updatedAt || new Date();
+
   const utmifyPromise = sendUtmifyOrder(buildUtmifyOrder({
     orderId: transactionId,
     status: "paid",
@@ -55,8 +61,18 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
     customer,
     tracking: metadata,
     createdAt: metadata.createdAt || transaction.created_at || transaction.createdAt || fallback.createdAt,
-    approvedDate: metadata.payment_date || transaction.paid_at || transaction.updatedAt || fallback.updatedAt || new Date(),
-    ip: clientIp(request),
+    approvedDate: approvedAt,
+    ip: resolvedIp,
+  }));
+  const trackouPromise = sendTrackouSale(buildTrackouSale({
+    event: "sale.approved",
+    transactionId,
+    product: { id: offer, ...product },
+    customer,
+    tracking: metadata,
+    saleDate: approvedAt,
+    ip: resolvedIp,
+    userAgent: resolvedUa,
   }));
   const metaPromise = sendMetaEvent({
     eventName: "Purchase",
@@ -80,12 +96,18 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
     },
   });
 
-  const [utmifyResult, metaResult] = await Promise.allSettled([utmifyPromise, metaPromise]);
+  const [utmifyResult, trackouResult, metaResult] = await Promise.allSettled([
+    utmifyPromise,
+    trackouPromise,
+    metaPromise,
+  ]);
   const utmifySynced = utmifyResult.status === "fulfilled" && !utmifyResult.value.skipped;
+  const trackouSynced = trackouResult.status === "fulfilled" && !trackouResult.value.skipped;
   const metaSynced = metaResult.status === "fulfilled" && metaResult.value.sent;
 
   [
     { provider: "utmify", event: "paid", result: utmifyResult, success: utmifySynced },
+    { provider: "trackou", event: "sale.approved", result: trackouResult, success: trackouSynced },
     { provider: "meta", event: "Purchase", result: metaResult, success: metaSynced },
   ].forEach(({ provider, event, result, success }) => {
     const reason = result.status === "rejected" ? result.reason : result.value;
@@ -100,15 +122,19 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
     }));
   });
 
-  if (!utmifySynced || !metaSynced) {
-    const failure = utmifyResult.status === "rejected"
-      ? utmifyResult.reason
+  const anySynced = utmifySynced || trackouSynced || metaSynced;
+
+  if (!anySynced) {
+    const failure = trackouResult.status === "rejected"
+      ? trackouResult.reason
       : metaResult.status === "rejected"
         ? metaResult.reason
-        : new Error("Rastreamento de pagamento não configurado.");
+        : utmifyResult.status === "rejected"
+          ? utmifyResult.reason
+          : new Error("Rastreamento de pagamento não configurado.");
     failure.statusCode = Number(failure.statusCode) || 502;
     throw failure;
   }
 
-  return { synced: true, utmifySynced, metaSynced };
+  return { synced: anySynced, utmifySynced, trackouSynced, metaSynced };
 }

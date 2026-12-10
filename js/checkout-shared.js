@@ -102,7 +102,7 @@ function _persistEid() {
 // Captura UTMs da URL e salva no sessionStorage E no localStorage (durável até os upsells)
 (function () {
   var p = new URLSearchParams(window.location.search);
-  var keys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id', 'src', 'sck', 'fbclid'];
+  var keys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id', 'src', 'sck', 'fbclid', 'tk_id', 'gclid', 'gbraid', 'wbraid', 'ttclid', 'tblci', 'tbclid', 'twclid', 'epik', 'click_id'];
   var fresh = {};
   keys.forEach(function(k) { var v = p.get(k); if (v) fresh[k] = v; });
   if (Object.keys(fresh).length) {
@@ -131,10 +131,31 @@ function _getFbCookies() {
   return { fbp: fbp, fbc: fbc };
 }
 
+function _getTrackouVisit() {
+  try {
+    var raw = localStorage.getItem('trackou_visit');
+    if (raw) {
+      var parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (k && k.indexOf('trackou_visit_') === 0) {
+        var v = JSON.parse(localStorage.getItem(k) || 'null');
+        if (v && typeof v === 'object') return v;
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+
 function getUtms() {
   var stored = {}, durable = {};
   try { stored = JSON.parse(sessionStorage.getItem('_utms') || '{}'); } catch(e) {}
   try { durable = JSON.parse(localStorage.getItem('_utms') || '{}'); } catch(e) {}
+  var currentUrl = new URLSearchParams(window.location.search);
+  var tkVisit = _getTrackouVisit();
+  var tkParams = (tkVisit && tkVisit.p && typeof tkVisit.p === 'object') ? tkVisit.p : {};
   function ck(name) {
     var m = document.cookie.match('(^|;)\\s*' + name + '\\s*=\\s*([^;]+)');
     return m ? decodeURIComponent(m.pop()) : null;
@@ -149,14 +170,17 @@ function getUtms() {
     utm_content:  ck('utm_content')  || ck('utmify_utm_content'),
     utm_id:       ck('utm_id')       || ck('utmify_utm_id'),
     fbclid:       ck('fbclid')       || ck('utmify_fbclid'),
+    ttp:          ck('_ttp'),
   };
   var merged = {};
-  ['src','sck','utm_source','utm_medium','utm_campaign','utm_term','utm_content','utm_id'].forEach(function(k) {
-    merged[k] = stored[k] || durable[k] || fromCookie[k] || null;
+  ['src','sck','utm_source','utm_medium','utm_campaign','utm_term','utm_content','utm_id','gclid','gbraid','wbraid','ttclid','tblci','tbclid','twclid','epik','click_id'].forEach(function(k) {
+    merged[k] = currentUrl.get(k) || stored[k] || durable[k] || tkParams[k] || fromCookie[k] || null;
   });
   var storedFbclid = null;
   try { storedFbclid = sessionStorage.getItem('_fbclid') || localStorage.getItem('fbclid'); } catch (e) {}
-  merged.fbclid = stored.fbclid || durable.fbclid || storedFbclid || fromCookie.fbclid || null;
+  merged.fbclid = currentUrl.get('fbclid') || stored.fbclid || durable.fbclid || tkParams.fbclid || storedFbclid || fromCookie.fbclid || null;
+  merged.tk_id = currentUrl.get('tk_id') || stored.tk_id || durable.tk_id || (tkVisit && tkVisit.id) || null;
+  merged.ttp = fromCookie.ttp || null;
   return merged;
 }
 

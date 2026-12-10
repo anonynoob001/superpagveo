@@ -19,12 +19,14 @@ export async function onRequestGet(context) {
     });
     const status = cleanText(transaction.status, 40);
     let trackingSynced = false;
+    let trackouSynced = false;
     let metaSynced = false;
 
     if (status === "paid") {
       try {
         const sync = await syncPaidTransaction(transaction, request);
         trackingSynced = sync.synced;
+        trackouSynced = Boolean(sync.trackouSynced);
         metaSynced = sync.metaSynced;
       } catch (error) {
         console.error(JSON.stringify({
@@ -44,6 +46,7 @@ export async function onRequestGet(context) {
       status,
       txnId: cleanText(transaction.id, 160) || txnId,
       trackingSynced,
+      trackouSynced,
       metaSynced,
     });
   } catch (error) {

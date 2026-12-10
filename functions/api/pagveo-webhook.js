@@ -103,6 +103,7 @@ export async function onRequestPost(context) {
       status: "paid",
       success: true,
       utmifySynced: sync.utmifySynced,
+      trackouSynced: sync.trackouSynced,
       metaSynced: sync.metaSynced,
     }));
 
@@ -111,6 +112,7 @@ export async function onRequestPost(context) {
       paid: true,
       status: "paid",
       trackingSynced: sync.synced,
+      trackouSynced: sync.trackouSynced,
       metaSynced: sync.metaSynced,
     });
   } catch (error) {

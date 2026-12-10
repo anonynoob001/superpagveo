@@ -1,5 +1,6 @@
 import { PRODUCTS, cleanDigits, cleanText, pagveoRequest, sendJson } from "../_lib/pagveo.js";
 import { buildUtmifyOrder, clientIp, sendUtmifyOrder } from "../_lib/utmify.js";
+import { buildTrackouSale, sendTrackouSale } from "../_lib/trackou.js";
 import { sendMetaEvent } from "../_lib/meta.js";
 
 function logTrackingResult({ provider, event, transactionId, result }) {
@@ -93,6 +94,9 @@ export async function onRequestPost(context) {
 
     const baseUrl = new URL(request.url).origin;
 
+    const buyerIp = cleanText(clientIp(request), 128);
+    const buyerUserAgent = cleanText(request.headers && request.headers.get("user-agent"), 512);
+
     const metadata = {
       offer: upKey,
       orderRef,
@@ -112,6 +116,24 @@ export async function onRequestPost(context) {
       external_id: cleanText(body.eid, 160),
       event_source_url: cleanText(body.sourceUrl, 2048),
     };
+
+    const extraTracking = {
+      tk_id: cleanText(utms.tk_id || body.tk_id, 160),
+      gclid: cleanText(utms.gclid, 255),
+      gbraid: cleanText(utms.gbraid, 255),
+      wbraid: cleanText(utms.wbraid, 255),
+      ttclid: cleanText(utms.ttclid, 255),
+      tblci: cleanText(utms.tblci || utms.tbclid, 255),
+      ttp: cleanText(utms.ttp || body.ttp, 255),
+      twclid: cleanText(utms.twclid, 255),
+      epik: cleanText(utms.epik, 255),
+      click_id: cleanText(utms.click_id, 255),
+      clientIp: buyerIp,
+      userAgent: buyerUserAgent,
+    };
+    for (const [k, v] of Object.entries(extraTracking)) {
+      if (v) metadata[k] = v;
+    }
 
     const externalId = `${upKey}_${orderRef}_${Date.now().toString(36)}`
       .replace(/[^a-zA-Z0-9-_:.]/g, "")
@@ -168,19 +190,35 @@ export async function onRequestPost(context) {
       return sendJson(502, { success: false, error: "Resposta PIX incompleta." });
     }
 
-    const trackingTasks = [{
-      provider: "utmify",
-      event: "waiting_payment",
-      promise: sendUtmifyOrder(buildUtmifyOrder({
-        orderId: txnId,
-        status: "waiting_payment",
-        product: { id: upKey, ...product },
-        customer: { name, email, phone, document: cpf },
-        tracking: metadata,
-        createdAt: metadata.createdAt,
-        ip: clientIp(request),
-      })),
-    }];
+    const trackingTasks = [
+      {
+        provider: "utmify",
+        event: "waiting_payment",
+        promise: sendUtmifyOrder(buildUtmifyOrder({
+          orderId: txnId,
+          status: "waiting_payment",
+          product: { id: upKey, ...product },
+          customer: { name, email, phone, document: cpf },
+          tracking: metadata,
+          createdAt: metadata.createdAt,
+          ip: buyerIp,
+        })),
+      },
+      {
+        provider: "trackou",
+        event: "sale.pending",
+        promise: sendTrackouSale(buildTrackouSale({
+          event: "sale.pending",
+          transactionId: txnId,
+          product: { id: upKey, ...product },
+          customer: { name, email, phone, document: cpf },
+          tracking: metadata,
+          saleDate: metadata.createdAt,
+          ip: buyerIp,
+          userAgent: buyerUserAgent,
+        })),
+      },
+    ];
 
     const metaUser = {
       name,
