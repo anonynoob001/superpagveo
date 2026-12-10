@@ -284,13 +284,15 @@ export async function onRequestPost(context) {
       },
       {
         provider: "trackou",
-        event: "sale.pending",
+        event: "cashin.created",
         promise: sendTrackouSale(buildTrackouSale({
-          event: "sale.pending",
+          event: "cashin.created",
           transactionId: txnId,
+          transaction,
           product: { id: upKey, ...product },
           customer: { name, email, phone, document: cpf },
           tracking,
+          createdAt: tracking.createdAt,
           saleDate: tracking.createdAt,
           ip: buyerIp,
           userAgent: buyerUserAgent,

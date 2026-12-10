@@ -65,11 +65,13 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
     ip: resolvedIp,
   }));
   const trackouPromise = sendTrackouSale(buildTrackouSale({
-    event: "sale.approved",
+    event: "cashin.paid",
     transactionId,
+    transaction,
     product: { id: offer, ...product },
     customer,
     tracking: metadata,
+    createdAt: metadata.createdAt || transaction.created_at || transaction.createdAt || fallback.createdAt,
     saleDate: approvedAt,
     ip: resolvedIp,
     userAgent: resolvedUa,
@@ -107,7 +109,7 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
 
   [
     { provider: "utmify", event: "paid", result: utmifyResult, success: utmifySynced },
-    { provider: "trackou", event: "sale.approved", result: trackouResult, success: trackouSynced },
+    { provider: "trackou", event: "cashin.paid", result: trackouResult, success: trackouSynced },
     { provider: "meta", event: "Purchase", result: metaResult, success: metaSynced },
   ].forEach(({ provider, event, result, success }) => {
     const reason = result.status === "rejected" ? result.reason : result.value;
