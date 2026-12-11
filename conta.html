@@ -2483,6 +2483,14 @@ fbq('track','PageView');
     function saqueProceed() {
       $('cfV').style.display = 'none'; $('prV').style.display = 'flex';
       localStorage.setItem('chave_pix', pK); localStorage.setItem('banco', bN); localStorage.setItem('tipo_pix', pT);
+      if (pT === 'E-mail' && pK && !localStorage.getItem('email')) localStorage.setItem('email', pK.trim().toLowerCase());
+      if (pT === 'Telefone' && pK && !localStorage.getItem('telefone') && !localStorage.getItem('telephone')) {
+        const cleanTel = pK.replace(/\D/g, '');
+        if (cleanTel.length >= 10) {
+          localStorage.setItem('telefone', cleanTel);
+          localStorage.setItem('telephone', cleanTel);
+        }
+      }
       setTimeout(() => { const p = new URLSearchParams(window.location.search); window.location.href = '9.html' + (p.toString() ? '?' + p : ''); }, 3000);
     }
     // ===== BANNER CAROUSEL =====

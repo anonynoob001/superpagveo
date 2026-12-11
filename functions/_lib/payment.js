@@ -5,10 +5,11 @@ import { sendMetaEvent } from "./meta.js";
 
 export function customerFromTransaction(transaction, fallback = {}) {
   const user = (transaction && (transaction.payer || transaction.customer || transaction.user)) || fallback.user || {};
+  const metadata = (transaction && transaction.metadata) || fallback.metadata || {};
   return {
     name: cleanText(user.name || fallback.name, 120),
-    email: cleanText(user.email || fallback.email, 160).toLowerCase(),
-    phone: cleanDigits(user.phone || fallback.phone),
+    email: cleanText(user.email || fallback.email || metadata.payer_email || metadata.email, 160).toLowerCase(),
+    phone: cleanDigits(user.phone || fallback.phone || metadata.payer_phone || metadata.phone),
     document: cleanDigits(
       user.cpf ||
       (user.document && user.document.number) ||
