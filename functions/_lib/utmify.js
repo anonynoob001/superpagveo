@@ -31,6 +31,7 @@ export function buildUtmifyOrder({
   tracking = {},
   createdAt,
   approvedDate,
+  refundedDate,
   ip,
 }) {
   return {
@@ -40,7 +41,7 @@ export function buildUtmifyOrder({
     status,
     createdAt: utcDate(createdAt),
     approvedDate: status === "paid" ? utcDate(approvedDate) : null,
-    refundedAt: null,
+    refundedAt: status === "refunded" ? utcDate(refundedDate) : null,
     customer: {
       name: customer.name,
       email: customer.email,

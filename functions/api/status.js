@@ -1,5 +1,5 @@
 import { cleanText, pagveoRequest, sendJson } from "../_lib/pagveo.js";
-import { syncPaidTransaction } from "../_lib/payment.js";
+import { syncPaidTransaction, syncRefundedTransaction } from "../_lib/payment.js";
 
 export async function onRequestGet(context) {
   const { request } = context;
@@ -32,6 +32,21 @@ export async function onRequestGet(context) {
         console.error(JSON.stringify({
           route: "/api/status",
           event: "paid_sync",
+          transactionId: txnId,
+          success: false,
+          providerStatus: (error && error.providerStatus) || null,
+          message: (error && error.message) || "tracking_failed",
+        }));
+      }
+    } else if (status === "refunded") {
+      try {
+        const sync = await syncRefundedTransaction(transaction, request);
+        trackingSynced = sync.synced;
+        trackouSynced = Boolean(sync.trackouSynced);
+      } catch (error) {
+        console.error(JSON.stringify({
+          route: "/api/status",
+          event: "refunded_sync",
           transactionId: txnId,
           success: false,
           providerStatus: (error && error.providerStatus) || null,
