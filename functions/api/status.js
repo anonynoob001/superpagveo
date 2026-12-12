@@ -1,4 +1,4 @@
-import { cleanText, pagveoRequest, sendJson } from "../_lib/pagveo.js";
+import { cleanText, xspayRequest, sendJson } from "../_lib/xspay.js";
 import { syncPaidTransaction, syncRefundedTransaction } from "../_lib/payment.js";
 
 export async function onRequestGet(context) {
@@ -14,15 +14,18 @@ export async function onRequestGet(context) {
   }
 
   try {
-    const transaction = await pagveoRequest(`/cashins/${encodeURIComponent(txnId)}`, {
+    const transaction = await xspayRequest(`/transactions/${encodeURIComponent(txnId)}`, {
       method: "GET",
     });
-    const status = cleanText(transaction.status, 40);
+    const rawStatus = cleanText(
+      transaction.status || (transaction.transaction && transaction.transaction.status),
+      40,
+    );
     let trackingSynced = false;
     let trackouSynced = false;
     let metaSynced = false;
 
-    if (status === "paid") {
+    if (rawStatus === "paid") {
       try {
         const sync = await syncPaidTransaction(transaction, request);
         trackingSynced = sync.synced;
@@ -38,7 +41,7 @@ export async function onRequestGet(context) {
           message: (error && error.message) || "tracking_failed",
         }));
       }
-    } else if (status === "refunded") {
+    } else if (rawStatus === "refunded") {
       try {
         const sync = await syncRefundedTransaction(transaction, request);
         trackingSynced = sync.synced;
@@ -55,11 +58,13 @@ export async function onRequestGet(context) {
       }
     }
 
+    const normalizedStatus = rawStatus === "waiting_payment" ? "pending" : rawStatus;
+
     return sendJson(200, {
       success: true,
-      paid: status === "paid",
-      status,
-      txnId: cleanText(transaction.id, 160) || txnId,
+      paid: rawStatus === "paid",
+      status: normalizedStatus,
+      txnId: cleanText(transaction.id || (transaction.transaction && transaction.transaction.id), 160) || txnId,
       trackingSynced,
       trackouSynced,
       metaSynced,

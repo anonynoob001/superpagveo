@@ -1,13 +1,13 @@
-import { PRODUCTS, cleanDigits, cleanText } from "./pagveo.js";
+import { PRODUCTS, cleanDigits, cleanText } from "./xspay.js";
 import { buildUtmifyOrder, clientIp, sendUtmifyOrder } from "./utmify.js";
-import { buildTrackouMedEvent, buildTrackouSale, sendTrackouSale } from "./trackou.js";
+import { buildTrackouSale, sendTrackouSale } from "./trackou.js";
 import { sendMetaEvent } from "./meta.js";
 
 export function customerFromTransaction(transaction, fallback = {}) {
-  const user = (transaction && (transaction.payer || transaction.customer || transaction.user)) || fallback.user || {};
+  const user = (transaction && (transaction.user || transaction.customer || transaction.payer)) || fallback.user || {};
   const metadata = (transaction && transaction.metadata) || fallback.metadata || {};
   return {
-    name: cleanText(user.name || fallback.name, 120),
+    name: cleanText(user.name || fallback.name || metadata.payer_name, 120),
     email: cleanText(user.email || fallback.email || metadata.payer_email || metadata.email, 160).toLowerCase(),
     phone: cleanDigits(user.phone || fallback.phone || metadata.payer_phone || metadata.phone),
     document: cleanDigits(
@@ -15,18 +15,35 @@ export function customerFromTransaction(transaction, fallback = {}) {
       (user.document && user.document.number) ||
       user.document ||
       fallback.cpf ||
-      fallback.document,
+      fallback.document ||
+      metadata.payer_document,
     ),
   };
 }
 
+function resolveAmountCents(tx, product) {
+  if (product && Number.isFinite(Number(product.priceCents)) && Number(product.priceCents) > 0) {
+    return Math.round(Number(product.priceCents));
+  }
+  const raw = tx.amount !== undefined ? tx.amount : (tx.transaction && tx.transaction.amount);
+  if (typeof raw === "string" && raw.includes(".")) {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.round(parsed * 100);
+  }
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
+}
+
 function resolveOrderContext(transaction, request, fallback = {}) {
   const tx = transaction && typeof transaction === "object" ? transaction : {};
-  const metadata = tx.metadata || fallback.metadata || {};
+  const nestedTx = tx.transaction && typeof tx.transaction === "object" ? tx.transaction : {};
+  const metadata =
+    (tx.metadata && typeof tx.metadata === "object" ? tx.metadata : null) ||
+    (fallback.metadata && typeof fallback.metadata === "object" ? fallback.metadata : {});
   const offer = cleanText(metadata.offer, 32);
   const product = PRODUCTS[offer];
   const customer = customerFromTransaction(tx, fallback);
-  const transactionId = cleanText(tx.id, 160) || cleanText(fallback.id, 160);
+  const transactionId = cleanText(tx.id || nestedTx.id, 160) || cleanText(fallback.id, 160);
   const customerRef = cleanText(metadata.orderRef || metadata.external_id || transactionId, 160)
     .replace(/[^a-zA-Z0-9]/g, "")
     .slice(0, 48) || "pedido";
@@ -38,8 +55,12 @@ function resolveOrderContext(transaction, request, fallback = {}) {
   const resolvedUa = cleanText(metadata.userAgent, 512)
     || cleanText(request && request.headers && request.headers.get("user-agent"), 512);
 
+  const createdAt = metadata.createdAt || tx.created_at || tx.createdAt || nestedTx.created_at || fallback.createdAt;
+  const updatedAt = metadata.payment_date || tx.paid_at || tx.updated_at || tx.updatedAt || nestedTx.updated_at || fallback.updatedAt;
+
   return {
     tx,
+    nestedTx,
     metadata,
     offer,
     product,
@@ -47,6 +68,8 @@ function resolveOrderContext(transaction, request, fallback = {}) {
     transactionId,
     resolvedIp,
     resolvedUa,
+    createdAt,
+    updatedAt,
   };
 }
 
@@ -60,6 +83,8 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
     transactionId,
     resolvedIp,
     resolvedUa,
+    createdAt,
+    updatedAt,
   } = resolveOrderContext(transaction, request, fallback);
 
   if (!product || !transactionId) {
@@ -74,12 +99,12 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
       hasEmail: Boolean(customer.email),
       transactionFields: Object.keys(tx || {}).sort(),
       metadataFields: Object.keys(metadata || {}).sort(),
-      customerFields: Object.keys(tx.payer || tx.customer || tx.user || {}).sort(),
+      customerFields: Object.keys(tx.user || tx.customer || tx.payer || {}).sort(),
     }));
     return { synced: false, reason: "missing_order_context" };
   }
 
-  const approvedAt = metadata.payment_date || tx.paid_at || tx.updatedAt || fallback.updatedAt || new Date();
+  const approvedAt = updatedAt || new Date();
 
   const utmifyPromise = sendUtmifyOrder(buildUtmifyOrder({
     orderId: transactionId,
@@ -87,18 +112,18 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
     product: { id: offer, ...product },
     customer,
     tracking: metadata,
-    createdAt: metadata.createdAt || tx.created_at || tx.createdAt || fallback.createdAt,
+    createdAt,
     approvedDate: approvedAt,
     ip: resolvedIp,
   }));
   const trackouPromise = sendTrackouSale(buildTrackouSale({
-    event: "cashin.paid",
+    event: "sale.approved",
     transactionId,
     transaction: tx,
     product: { id: offer, ...product },
     customer,
     tracking: metadata,
-    createdAt: metadata.createdAt || tx.created_at || tx.createdAt || fallback.createdAt,
+    createdAt,
     saleDate: approvedAt,
     ip: resolvedIp,
     userAgent: resolvedUa,
@@ -136,7 +161,7 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
 
   [
     { provider: "utmify", event: "paid", result: utmifyResult, success: utmifySynced },
-    { provider: "trackou", event: "cashin.paid", result: trackouResult, success: trackouSynced },
+    { provider: "trackou", event: "sale.approved", result: trackouResult, success: trackouSynced },
     { provider: "meta", event: "Purchase", result: metaResult, success: metaSynced },
   ].forEach(({ provider, event, result, success }) => {
     const reason = result.status === "rejected" ? result.reason : result.value;
@@ -178,27 +203,29 @@ export async function syncRefundedTransaction(transaction, request, fallback = {
     transactionId,
     resolvedIp,
     resolvedUa,
+    createdAt,
+    updatedAt,
   } = resolveOrderContext(transaction, request, fallback);
 
   if (!transactionId) {
     return { synced: false, utmifySynced: false, trackouSynced: false, reason: "missing_transaction_id" };
   }
 
-  const refundedAt = tx.refunded_at || tx.updated_at || tx.updatedAt || fallback.updatedAt || new Date();
+  const refundedAt = tx.refunded_at || updatedAt || new Date();
   const resolvedProduct = product ? { id: offer, ...product } : {
     id: offer || "seguro",
-    priceCents: Number(tx.amount) || 0,
+    priceCents: resolveAmountCents(tx, product),
     name: cleanText(tx.description, 140) || "Pix",
   };
 
   const trackouPromise = sendTrackouSale(buildTrackouSale({
-    event: "cashin.refunded",
+    event: "sale.refunded",
     transactionId,
     transaction: tx,
     product: resolvedProduct,
     customer,
     tracking: metadata,
-    createdAt: metadata.createdAt || tx.created_at || tx.createdAt || fallback.createdAt,
+    createdAt,
     saleDate: refundedAt,
     ip: resolvedIp,
     userAgent: resolvedUa,
@@ -211,7 +238,7 @@ export async function syncRefundedTransaction(transaction, request, fallback = {
       product: resolvedProduct,
       customer,
       tracking: metadata,
-      createdAt: metadata.createdAt || tx.created_at || tx.createdAt || fallback.createdAt,
+      createdAt,
       refundedDate: refundedAt,
       ip: resolvedIp,
     }))
@@ -226,7 +253,7 @@ export async function syncRefundedTransaction(transaction, request, fallback = {
 
   [
     { provider: "utmify", event: "refunded", result: utmifyResult, success: utmifySynced },
-    { provider: "trackou", event: "cashin.refunded", result: trackouResult, success: trackouSynced },
+    { provider: "trackou", event: "sale.refunded", result: trackouResult, success: trackouSynced },
   ].forEach(({ provider, event, result, success }) => {
     const reason = result.status === "rejected" ? result.reason : result.value;
     console[success ? "info" : "error"](JSON.stringify({
@@ -251,51 +278,4 @@ export async function syncRefundedTransaction(transaction, request, fallback = {
   }
 
   return { synced: utmifySynced || trackouSynced, utmifySynced, trackouSynced };
-}
-
-export async function syncMedEvent({
-  eventName,
-  eventId,
-  med = {},
-  transaction = {},
-  request,
-  createdAt,
-}) {
-  const tx = transaction && typeof transaction === "object" ? transaction : {};
-  const metadata = (med && typeof med.metadata === "object" && med.metadata)
-    || tx.metadata
-    || {};
-  const offer = cleanText(metadata.offer, 32);
-  const product = PRODUCTS[offer];
-  const customer = customerFromTransaction(tx, { user: med.payer });
-  const resolvedIp = cleanText(metadata.clientIp, 128) || clientIp(request);
-  const resolvedUa = cleanText(metadata.userAgent, 512)
-    || cleanText(request && request.headers && request.headers.get("user-agent"), 512);
-
-  const payload = buildTrackouMedEvent({
-    event: eventName,
-    eventId,
-    med,
-    transaction: tx,
-    product: product ? { id: offer, ...product } : undefined,
-    customer,
-    tracking: metadata,
-    createdAt: createdAt || med.created_at,
-    ip: resolvedIp,
-    userAgent: resolvedUa,
-  });
-
-  const result = await sendTrackouSale(payload);
-  const trackouSynced = !result.skipped;
-  console[trackouSynced ? "info" : "warn"](JSON.stringify({
-    route: "/api/payment-sync",
-    provider: "trackou",
-    event: payload.event,
-    medId: payload.data.id,
-    cashinId: payload.data.cashin_id,
-    medStatus: payload.data.status,
-    success: trackouSynced,
-  }));
-
-  return { synced: trackouSynced, trackouSynced };
 }

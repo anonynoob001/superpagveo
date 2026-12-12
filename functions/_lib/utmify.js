@@ -36,7 +36,7 @@ export function buildUtmifyOrder({
 }) {
   return {
     orderId,
-    platform: "PagVeo",
+    platform: "XSPay",
     paymentMethod: "pix",
     status,
     createdAt: utcDate(createdAt),
