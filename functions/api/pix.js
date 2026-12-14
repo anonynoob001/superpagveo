@@ -1,4 +1,4 @@
-import { PRODUCTS, cleanDigits, cleanText, xspayRequest, sendJson } from "../_lib/xspay.js";
+import { PRODUCTS, cleanDigits, cleanText, pagveoRequest, sendJson } from "../_lib/pagveo.js";
 import { buildUtmifyOrder, clientIp, sendUtmifyOrder } from "../_lib/utmify.js";
 import { buildTrackouSale, sendTrackouSale } from "../_lib/trackou.js";
 import { sendMetaEvent } from "../_lib/meta.js";
@@ -70,15 +70,12 @@ function compactSourceUrl(rawUrl) {
   return full.slice(0, 200);
 }
 
-const XSPAY_METADATA_KEYS = [
+const PAGVEO_METADATA_KEYS = [
   "offer",
   "orderRef",
   "createdAt",
   "external_id",
-  "payer_name",
   "payer_phone",
-  "payer_email",
-  "payer_document",
   "tk_id",
   "utm_source",
   "utm_medium",
@@ -105,9 +102,10 @@ const XSPAY_METADATA_KEYS = [
   "event_source_url",
 ];
 
-function buildXsPayMetadata(tracking) {
+function buildPagveoMetadata(tracking) {
   const result = {};
-  for (const key of XSPAY_METADATA_KEYS) {
+  for (const key of PAGVEO_METADATA_KEYS) {
+    if (Object.keys(result).length >= 20) break;
     const raw = key === "event_source_url"
       ? compactSourceUrl(tracking[key])
       : cleanText(tracking[key], 200);
@@ -140,15 +138,14 @@ export async function onRequestPost(context) {
 
     const utms = body.utms && typeof body.utms === "object" ? body.utms : {};
     const orderRef = cleanText(body.eid, 80) || `order_${Date.now()}`;
-    const validName = name.length >= 3;
     const validCpf = isValidCpf(cpf);
     const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
     const validPhone = phone.length >= 10 && phone.length <= 15;
     const usedCustomerFallback =
-      !validName || !validCpf || !validEmail || !validPhone;
+      name.length < 3 || !validCpf || !validEmail || !validPhone;
 
     const fallbackEmail = `cliente.${orderRef.replace(/[^a-zA-Z0-9]/g, "").slice(0, 48)}@superatendimento.app`;
-    if (!validName) name = "Cliente Superatendimento";
+    if (name.length < 3) name = "Cliente Superatendimento";
     if (!validCpf) cpf = "00000000191";
     if (!validEmail) email = fallbackEmail;
     if (!validPhone) phone = "11999999999";
@@ -163,10 +160,7 @@ export async function onRequestPost(context) {
       orderRef,
       customerFallback: usedCustomerFallback ? "true" : "false",
       createdAt: new Date().toISOString(),
-      payer_name: validName ? name : "",
       payer_phone: validPhone ? phone : "",
-      payer_email: validEmail ? email : "",
-      payer_document: validCpf ? cpf : "",
       utm_source: cleanText(utms.utm_source, 120),
       utm_medium: cleanText(utms.utm_medium, 120),
       utm_campaign: cleanText(utms.utm_campaign, 120),
@@ -194,77 +188,57 @@ export async function onRequestPost(context) {
       userAgent: buyerUserAgent,
     };
 
-    const xspayMetadata = buildXsPayMetadata(tracking);
+    const pagveoMetadata = buildPagveoMetadata(tracking);
 
     const externalId = `${upKey}_${orderRef}_${Date.now().toString(36)}`
       .replace(/[^a-zA-Z0-9-_:.]/g, "")
       .slice(0, 100);
 
-    const txPayload = {
+    const cashinPayload = {
       amount: product.priceCents,
-      paymentMethod: "pix",
-      customer: {
+      payer: {
         name,
+        document: cpf,
         email,
         phone,
-        document: {
-          type: "cpf",
-          number: cpf,
-        },
       },
-      items: [
-        {
-          title: cleanText(product.name, 140),
-          unitPrice: product.priceCents,
-          quantity: 1,
-          tangible: false,
-          externalRef: upKey,
-        },
-      ],
-      pix: {
-        expiresInDays: 1,
-      },
-      metadata: xspayMetadata,
+      description: cleanText(product.name, 140),
+      external_id: externalId,
+      expires_in: 86400,
+      metadata: pagveoMetadata,
     };
 
     if (isPublicHttpsOrigin(baseUrl)) {
-      txPayload.postbackUrl = `${baseUrl}/api/xspay-webhook`;
+      cashinPayload.webhook_url = `${baseUrl}/api/pagveo-webhook`;
     }
 
     let transaction;
     try {
-      transaction = await xspayRequest("/transactions", {
+      transaction = await pagveoRequest("/cashins", {
         method: "POST",
         headers: {
           "Idempotency-Key": externalId,
         },
-        body: JSON.stringify(txPayload),
+        body: JSON.stringify(cashinPayload),
       });
     } catch (firstError) {
-      const providerStatus = Number(firstError && firstError.providerStatus) || 0;
       const code = firstError && firstError.providerCode;
       const details = Array.isArray(firstError && firstError.providerDetails)
         ? firstError.providerDetails
         : [];
-      const hasFieldError = (prefix) => details.some((d) => String((d && (d.field || d.path)) || "").startsWith(prefix));
-      const shouldRetryValidation =
-        (providerStatus === 400 || providerStatus === 422) && code !== "INTERNAL_SERVER_ERROR";
+      const hasFieldError = (prefix) => details.some((d) => String((d && d.field) || "").startsWith(prefix));
 
-      if (shouldRetryValidation) {
+      if (code === "invalid_webhook_url" || code === "validation_error") {
         const retryExternalId = `${externalId}_rt`.slice(0, 100);
         const retryPayload = {
-          ...txPayload,
-          customer: {
-            ...txPayload.customer,
-            document: { ...txPayload.customer.document },
-          },
-          items: txPayload.items.map((item) => ({ ...item })),
-          pix: { ...txPayload.pix },
-          metadata: { ...txPayload.metadata },
+          ...cashinPayload,
+          external_id: retryExternalId,
+          payer: { ...cashinPayload.payer },
+          metadata: { ...cashinPayload.metadata },
         };
 
-        if (!details.length || hasFieldError("postbackUrl") || String(firstError.message || "").toLowerCase().includes("postback")) {
-          delete retryPayload.postbackUrl;
+        if (code === "invalid_webhook_url" || hasFieldError("webhook_url")) {
+          delete retryPayload.webhook_url;
         }
         if (hasFieldError("metadata")) {
           retryPayload.metadata = {
@@ -273,12 +247,12 @@ export async function onRequestPost(context) {
             createdAt: tracking.createdAt,
           };
         }
-        if (hasFieldError("customer.name")) retryPayload.customer.name = "Cliente Superatendimento";
-        if (hasFieldError("customer.document")) retryPayload.customer.document.number = "00000000191";
-        if (hasFieldError("customer.email")) retryPayload.customer.email = fallbackEmail;
-        if (hasFieldError("customer.phone")) retryPayload.customer.phone = "11999999999";
+        if (hasFieldError("payer.name")) retryPayload.payer.name = "Cliente Superatendimento";
+        if (hasFieldError("payer.document")) retryPayload.payer.document = "00000000191";
+        if (hasFieldError("payer.email")) retryPayload.payer.email = fallbackEmail;
+        if (hasFieldError("payer.phone")) retryPayload.payer.phone = "11999999999";
 
-        transaction = await xspayRequest("/transactions", {
+        transaction = await pagveoRequest("/cashins", {
           method: "POST",
           headers: {
             "Idempotency-Key": retryExternalId,
@@ -290,12 +264,8 @@ export async function onRequestPost(context) {
       }
     }
 
-    const txnId = cleanText(transaction.id || (transaction.transaction && transaction.transaction.id), 160);
-    const qrcode = cleanText(
-      (transaction.pix && (transaction.pix.qrcode || transaction.pix.copy_paste || transaction.pix.emv)) ||
-      (transaction.transaction && transaction.transaction.pix && transaction.transaction.pix.qrcode),
-      8192,
-    );
+    const txnId = cleanText(transaction.id, 160);
+    const qrcode = cleanText(transaction.pix && transaction.pix.copy_paste, 8192);
     if (!txnId || !qrcode) {
       return sendJson(502, { success: false, error: "Resposta PIX incompleta." });
     }
@@ -316,9 +286,9 @@ export async function onRequestPost(context) {
       },
       {
         provider: "trackou",
-        event: "sale.pending",
+        event: "cashin.created",
         promise: sendTrackouSale(buildTrackouSale({
-          event: "sale.pending",
+          event: "cashin.created",
           transactionId: txnId,
           transaction,
           product: { id: upKey, ...product },
@@ -345,36 +315,28 @@ export async function onRequestPost(context) {
     const initiateCheckoutId = cleanText(body.icEventId, 160);
     const leadId = cleanText(body.leadEventId, 160);
     if (/^[a-zA-Z0-9._:-]+$/.test(initiateCheckoutId)) {
-      trackingTasks.push({
-        provider: "meta",
-        event: "InitiateCheckout",
-        promise: sendMetaEvent({
-          eventName: "InitiateCheckout",
-          eventId: initiateCheckoutId,
-          value: product.priceCents / 100,
-          request,
-          eventSourceUrl: sourceUrl,
-          user: metaUser,
-          customData: {
-            content_name: product.name,
-            content_ids: [upKey],
-            content_type: "product",
-          },
-        }),
-      });
+      trackingTasks.push({ provider: "meta", event: "InitiateCheckout", promise: sendMetaEvent({
+        eventName: "InitiateCheckout",
+        eventId: initiateCheckoutId,
+        value: product.priceCents / 100,
+        request,
+        eventSourceUrl: sourceUrl,
+        user: metaUser,
+        customData: {
+          content_name: product.name,
+          content_ids: [upKey],
+          content_type: "product",
+        },
+      }) });
     }
     if (/^[a-zA-Z0-9._:-]+$/.test(leadId)) {
-      trackingTasks.push({
-        provider: "meta",
-        event: "Lead",
-        promise: sendMetaEvent({
-          eventName: "Lead",
-          eventId: leadId,
-          request,
-          eventSourceUrl: sourceUrl,
-          user: metaUser,
-        }),
-      });
+      trackingTasks.push({ provider: "meta", event: "Lead", promise: sendMetaEvent({
+        eventName: "Lead",
+        eventId: leadId,
+        request,
+        eventSourceUrl: sourceUrl,
+        user: metaUser,
+      }) });
     }
     // O PIX já foi criado. Falha de rastreamento não pode impedir sua exibição.
     const trackingResults = await Promise.allSettled(trackingTasks.map((task) => task.promise));
@@ -384,19 +346,13 @@ export async function onRequestPost(context) {
       result,
     }));
 
-    const rawStatus = cleanText(
-      transaction.status || (transaction.transaction && transaction.transaction.status),
-      40,
-    ) || "waiting_payment";
-    const normalizedStatus = rawStatus === "waiting_payment" ? "pending" : rawStatus;
-
     return sendJson(201, {
       success: true,
       txnId,
       qrcode,
-      qrcodeImage: null,
+      qrcodeImage: (transaction.pix && transaction.pix.qr_code_base64) || null,
       amount: product.priceCents / 100,
-      status: normalizedStatus,
+      status: transaction.status || "pending",
     });
   } catch (error) {
     const statusCode = Number(error.statusCode) || 500;

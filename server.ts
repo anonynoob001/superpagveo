@@ -6,7 +6,7 @@ import path from "node:path";
 import { onRequestPost as pixPost } from "./functions/api/pix.js";
 import { onRequestGet as statusGet } from "./functions/api/status.js";
 import { onRequestPost as trackPost } from "./functions/api/track.js";
-import { onRequestPost as xspayWebhookPost } from "./functions/api/xspay-webhook.js";
+import { onRequestPost as pagveoWebhookPost } from "./functions/api/pagveo-webhook.js";
 
 const app = express();
 const rootDir = process.cwd();
@@ -24,7 +24,6 @@ const BLOCKED_TOP_LEVEL = new Set([
   "tsconfig.json",
   "vite.config.ts",
   "metadata.json",
-  "xspay",
 ]);
 
 const MIME_TYPES: Record<string, string> = {
@@ -100,8 +99,8 @@ function adaptHandler(handler: (ctx: { request: Request }) => Promise<Response>)
 app.post("/api/pix", adaptHandler(pixPost));
 app.get("/api/status", adaptHandler(statusGet));
 app.post("/api/track", adaptHandler(trackPost));
-app.post("/api/xspay-webhook", adaptHandler(xspayWebhookPost));
-app.post("/api/webhook", adaptHandler(xspayWebhookPost));
+app.post("/api/pagveo-webhook", adaptHandler(pagveoWebhookPost));
+app.post("/api/skale-webhook", adaptHandler(pagveoWebhookPost));
 
 function detectExtensionlessMime(relativePath: string): string {
   const cleanRel = relativePath.replace(/^\/+/, "");

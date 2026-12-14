@@ -1,6 +1,6 @@
-import { XSPAY_API_KEY } from "./config.js";
+import { PAGVEO_CLIENT_ID, PAGVEO_CLIENT_SECRET } from "./config.js";
 
-const XSPAY_BASE_URL = "https://api.xspagamentos.com";
+const PAGVEO_BASE_URL = "https://api.pagveo.com/v1";
 
 export const PRODUCTS = Object.freeze({
   seguro: { priceCents: 2739, name: "Bolas de Natal Personalizadas" },
@@ -39,14 +39,20 @@ export function cleanText(value, maxLength = 160) {
   return String(value || "").trim().slice(0, maxLength);
 }
 
-function requireXsPayApiKey() {
-  const apiKey = cleanText(XSPAY_API_KEY, 256);
-  if (!apiKey || apiKey.includes("COLE_SUA_CHAVE")) {
-    const error = new Error("Credenciais da XS Pagamentos não configuradas no servidor.");
+function requirePagVeoAuthHeader() {
+  const clientId = cleanText(PAGVEO_CLIENT_ID, 256);
+  const clientSecret = cleanText(PAGVEO_CLIENT_SECRET, 256);
+  if (
+    !clientId ||
+    !clientSecret ||
+    clientId.includes("COLE_SEU_CLIENT_ID") ||
+    clientSecret.includes("COLE_SEU_CLIENT_SECRET")
+  ) {
+    const error = new Error("Credenciais da PagVeo não configuradas no servidor.");
     error.statusCode = 503;
     throw error;
   }
-  return apiKey;
+  return `Basic ${btoa(`${clientId}:${clientSecret}`)}`;
 }
 
 async function readJson(response) {
@@ -55,23 +61,23 @@ async function readJson(response) {
   try {
     return JSON.parse(text);
   } catch {
-    const error = new Error("A XS Pagamentos retornou uma resposta inválida.");
+    const error = new Error("A PagVeo retornou uma resposta inválida.");
     error.statusCode = 502;
     throw error;
   }
 }
 
-export async function xspayRequest(path, options = {}) {
-  const apiKey = requireXsPayApiKey();
+export async function pagveoRequest(path, options = {}) {
+  const authorization = requirePagVeoAuthHeader();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
 
   try {
-    const response = await fetch(`${XSPAY_BASE_URL}${path}`, {
+    const response = await fetch(`${PAGVEO_BASE_URL}${path}`, {
       ...options,
       headers: {
         "Content-Type": "application/json",
-        "X-API-Key": apiKey,
+        "Authorization": authorization,
         ...(options.headers || {}),
       },
       signal: controller.signal,
@@ -79,28 +85,20 @@ export async function xspayRequest(path, options = {}) {
     const data = await readJson(response);
 
     if (!response.ok) {
-      const apiMessage =
-        (data && data.error && data.error.message) ||
-        (data && typeof data.message === "string" && data.message) ||
-        (data && typeof data.error === "string" && data.error);
-      const error = new Error(apiMessage || "A XS Pagamentos recusou a solicitação.");
+      const apiMessage = data && data.error && data.error.message;
+      const error = new Error(apiMessage || "A PagVeo recusou a solicitação.");
       error.statusCode = response.status >= 500 ? 502 : response.status;
       error.providerStatus = response.status;
-      error.providerCode =
-        (data && data.error && data.error.code) ||
-        (data && data.code) ||
-        null;
-      error.providerDetails =
-        (data && data.error && Array.isArray(data.error.details) && data.error.details) ||
-        (data && Array.isArray(data.details) && data.details) ||
-        (data && Array.isArray(data.errors) && data.errors) ||
-        null;
+      error.providerCode = (data && data.error && data.error.code) || null;
+      error.providerDetails = (data && data.error && Array.isArray(data.error.details))
+        ? data.error.details
+        : null;
       throw error;
     }
     return data;
   } catch (error) {
     if (error.name === "AbortError") {
-      const timeoutError = new Error("Tempo limite excedido ao consultar a XS Pagamentos.");
+      const timeoutError = new Error("Tempo limite excedido ao consultar a PagVeo.");
       timeoutError.statusCode = 504;
       throw timeoutError;
     }

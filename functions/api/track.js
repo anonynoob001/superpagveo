@@ -1,4 +1,4 @@
-import { cleanText, sendJson } from "../_lib/xspay.js";
+import { cleanText, sendJson } from "../_lib/pagveo.js";
 import { ALLOWED_EVENTS, sendMetaEvent } from "../_lib/meta.js";
 
 export async function onRequestPost(context) {

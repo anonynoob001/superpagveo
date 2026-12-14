@@ -1,4 +1,4 @@
-import { TRACKOU_WEBHOOK_SECRET, TRACKOU_WEBHOOK_URL } from "./config.js";
+import { TRACKOU_PAGVEO_WEBHOOK_URL } from "./config.js";
 
 function clean(value, maxLength = 512) {
   const text = String(value || "").trim();
@@ -52,18 +52,17 @@ function mergeTrackingMetadata(baseMetadata = {}, { product, tracking = {}, ip, 
   return merged;
 }
 
-function resolveAmountCents(tx, product) {
-  if (product && Number.isFinite(Number(product.priceCents)) && Number(product.priceCents) > 0) {
-    return Math.round(Number(product.priceCents));
-  }
-  const raw = (tx && tx.amount !== undefined ? tx.amount : tx && tx.transaction && tx.transaction.amount);
-  if (typeof raw === "string" && raw.includes(".")) {
-    const num = Number(raw);
-    if (Number.isFinite(num) && num > 0) return Math.round(num * 100);
-  }
-  const num = Number(raw);
-  if (Number.isFinite(num) && num > 0) return Math.round(num);
-  return 0;
+function mergePayer(txPayer = {}, customer = {}) {
+  const payer = { ...(txPayer && typeof txPayer === "object" ? txPayer : {}) };
+  const payerName = clean(customer.name || payer.name, 160);
+  const payerDoc = clean(customer.document || payer.document, 32);
+  const payerEmail = clean(customer.email || payer.email, 160);
+  const payerPhone = clean(customer.phone || payer.phone, 40);
+  if (payerName) payer.name = payerName;
+  if (payerDoc) payer.document = payerDoc;
+  if (payerEmail) payer.email = payerEmail;
+  if (payerPhone) payer.phone = payerPhone;
+  return payer;
 }
 
 export function buildTrackouSale({
@@ -79,106 +78,144 @@ export function buildTrackouSale({
   userAgent,
 }) {
   const tx = transaction && typeof transaction === "object" ? transaction : {};
-  const nestedTx = tx.transaction && typeof tx.transaction === "object" ? tx.transaction : {};
-
-  let eventName = "sale.approved";
+  let eventName = "cashin.paid";
   if (event === "sale.pending" || event === "cashin.created") {
-    eventName = "sale.pending";
-  } else if (event === "sale.refunded" || event === "cashin.refunded" || event === "refunded") {
-    eventName = "sale.refunded";
-  } else if (event === "sale.chargeback" || event === "chargeback") {
-    eventName = "sale.chargeback";
+    eventName = "cashin.created";
+  } else if (event === "cashin.refunded" || event === "refunded") {
+    eventName = "cashin.refunded";
   }
 
-  const isPending = eventName === "sale.pending";
-  const isRefunded = eventName === "sale.refunded";
-  const txId = clean(transactionId || tx.id || nestedTx.id, 160);
-  const createdIso = isoDate(createdAt || tx.created_at || tx.createdAt || nestedTx.created_at || saleDate);
+  const isPending = eventName === "cashin.created";
+  const isRefunded = eventName === "cashin.refunded";
+  const txId = clean(transactionId || tx.id, 160);
+  const createdIso = isoDate(createdAt || tx.created_at || tx.createdAt || saleDate);
   const eventIso = isoDate(
     isPending
       ? createdIso
       : isRefunded
-        ? (saleDate || tx.refunded_at || tx.updated_at || nestedTx.updated_at || Date.now())
-        : (saleDate || tx.paid_at || tx.updated_at || nestedTx.updated_at || Date.now()),
+        ? (saleDate || tx.refunded_at || tx.updated_at || Date.now())
+        : (saleDate || tx.paid_at || Date.now()),
   );
-  const amountCents = resolveAmountCents(tx, product);
-  const mergedMetadata = mergeTrackingMetadata(tx.metadata, { product, tracking, ip, userAgent });
+  const amountCents = Number.isFinite(Number(tx.amount)) && Number(tx.amount) > 0
+    ? Math.round(Number(tx.amount))
+    : (Math.round(Number(product && product.priceCents)) || 0);
 
-  const payload = {
-    event: eventName,
-    transaction_id: txId,
-    external_id: clean(tracking.external_id || tracking.orderRef || txId, 160),
-    gateway: "xspay",
-    payment_method: "pix",
-    status: isPending ? "pending" : isRefunded ? "refunded" : "paid",
-    currency: "BRL",
-    amount: Number((amountCents / 100).toFixed(2)),
-    amount_cents: amountCents,
-    product_id: clean(product && product.id, 64) || undefined,
-    product_name: clean(product && product.name, 160) || undefined,
-    offer_id: clean(product && product.id, 64) || undefined,
-    offer_name: clean(product && product.name, 160) || undefined,
-    customer_name: clean(customer.name, 160) || undefined,
-    customer_email: clean(customer.email, 160) || undefined,
-    customer_phone: clean(customer.phone, 40) || undefined,
-    customer_document: clean(customer.document, 32) || undefined,
-    sale_date: eventIso,
+  const mergedMetadata = mergeTrackingMetadata(tx.metadata, { product, tracking, ip, userAgent });
+  const payer = mergePayer(tx.payer, customer);
+
+  const { pix: _pix, spei: _spei, oxxo: _oxxo, ...txRest } = tx;
+  const data = {
+    ...txRest,
+    id: txId,
+    external_id: clean(tx.external_id || tracking.external_id || tracking.orderRef || txId, 160),
+    status: isPending
+      ? (clean(tx.status, 32) || "pending")
+      : isRefunded
+        ? "refunded"
+        : "paid",
+    currency: clean(tx.currency, 16) || "BRL",
+    method: clean(tx.method, 32) || "pix",
+    amount: amountCents,
+    description: clean(tx.description || (product && product.name), 160),
+    payer,
+    paid_at: isPending ? null : (tx.paid_at ? isoDate(tx.paid_at) : eventIso),
     created_at: createdIso,
-    utm_source: mergedMetadata.utm_source || undefined,
-    utm_medium: mergedMetadata.utm_medium || undefined,
-    utm_campaign: mergedMetadata.utm_campaign || undefined,
-    utm_content: mergedMetadata.utm_content || undefined,
-    utm_term: mergedMetadata.utm_term || undefined,
-    utm_id: mergedMetadata.utm_id || undefined,
-    src: mergedMetadata.src || undefined,
-    sck: mergedMetadata.sck || undefined,
-    fbclid: mergedMetadata.fbclid || undefined,
-    fbc: mergedMetadata.fbc || undefined,
-    fbp: mergedMetadata.fbp || undefined,
-    tk_id: mergedMetadata.tk_id || undefined,
-    gclid: mergedMetadata.gclid || undefined,
-    gbraid: mergedMetadata.gbraid || undefined,
-    wbraid: mergedMetadata.wbraid || undefined,
-    ttclid: mergedMetadata.ttclid || undefined,
-    tblci: mergedMetadata.tblci || undefined,
-    ttp: mergedMetadata.ttp || undefined,
-    twclid: mergedMetadata.twclid || undefined,
-    epik: mergedMetadata.epik || undefined,
-    click_id: mergedMetadata.click_id || undefined,
-    client_ip_address: mergedMetadata.client_ip_address || undefined,
-    client_user_agent: mergedMetadata.client_user_agent || undefined,
-    event_source_url: mergedMetadata.event_source_url || undefined,
+    env: clean(tx.env, 32) || "live",
     metadata: mergedMetadata,
   };
-
   if (isRefunded) {
-    payload.refunded_at = eventIso;
+    data.refunded_at = eventIso;
   }
 
-  return payload;
+  return {
+    id: clean(`${txId}_${eventName}`, 180),
+    event: eventName,
+    env: clean(tx.env, 32) || "live",
+    created_at: eventIso,
+    data,
+  };
+}
+
+export function buildTrackouMedEvent({
+  event,
+  eventId,
+  med = {},
+  transaction,
+  product,
+  customer = {},
+  tracking = {},
+  createdAt,
+  ip,
+  userAgent,
+}) {
+  const tx = transaction && typeof transaction === "object" ? transaction : {};
+  const eventName = event === "med.updated" ? "med.updated" : "med.opened";
+  const medId = clean(med.id, 160);
+  const cashinId = clean(med.cashin_id || tx.id, 160);
+  const medStatus = clean(med.status, 40) || "awaiting_defense";
+  const createdIso = isoDate(createdAt || med.created_at || Date.now());
+  const amountCents = Number.isFinite(Number(med.amount)) && Number(med.amount) >= 0
+    ? Math.round(Number(med.amount))
+    : (Number.isFinite(Number(tx.amount)) ? Math.round(Number(tx.amount)) : 0);
+  const blockedCents = Number.isFinite(Number(med.blocked_amount)) && Number(med.blocked_amount) >= 0
+    ? Math.round(Number(med.blocked_amount))
+    : amountCents;
+
+  const baseMeta = (med.metadata && typeof med.metadata === "object" ? med.metadata : tx.metadata) || {};
+  const mergedMetadata = mergeTrackingMetadata(baseMeta, { product, tracking, ip, userAgent });
+  const payer = mergePayer(tx.payer || med.payer, customer);
+
+  const data = {
+    ...med,
+    id: medId || cashinId,
+    cashin_id: cashinId || medId,
+    protocol: clean(med.protocol, 120) || undefined,
+    amount: amountCents,
+    blocked_amount: blockedCents,
+    reason: clean(med.reason, 255) || undefined,
+    status: medStatus,
+    created_at: med.created_at ? isoDate(med.created_at) : createdIso,
+    env: clean(med.env || tx.env, 32) || "live",
+    currency: clean(med.currency || tx.currency, 16) || "BRL",
+  };
+
+  if (Object.keys(payer).length) data.payer = payer;
+  if (Object.keys(mergedMetadata).length) data.metadata = mergedMetadata;
+
+  return {
+    id: clean(eventId || `${medId || cashinId}_${eventName}_${medStatus}`, 180),
+    event: eventName,
+    env: clean(med.env || tx.env, 32) || "live",
+    created_at: createdIso,
+    data,
+  };
 }
 
 export async function sendTrackouSale(webhookPayload) {
-  const webhookUrl = clean(TRACKOU_WEBHOOK_URL, 512);
-  const webhookSecret = clean(TRACKOU_WEBHOOK_SECRET, 256);
-  if (!webhookUrl || !webhookSecret) {
-    return { skipped: true, reason: "not_configured" };
-  }
+  const webhookUrl = clean(TRACKOU_PAGVEO_WEBHOOK_URL, 512);
+  if (!webhookUrl) return { skipped: true, reason: "not_configured" };
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
   try {
+    const headers = {
+      "Content-Type": "application/json",
+    };
+    if (webhookPayload && webhookPayload.event) {
+      headers["X-PagVeo-Event"] = String(webhookPayload.event);
+    }
+    if (webhookPayload && webhookPayload.id) {
+      headers["X-PagVeo-Delivery"] = String(webhookPayload.id);
+    }
+
     const response = await fetch(webhookUrl, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-webhook-secret": webhookSecret,
-      },
+      headers,
       body: JSON.stringify(webhookPayload),
       signal: controller.signal,
     });
     if (!response.ok) {
-      const error = new Error("A Trackou recusou o webhook.");
+      const error = new Error("A Trackou recusou o webhook PagVeo.");
       error.statusCode = response.status >= 500 ? 502 : response.status;
       error.providerStatus = response.status;
       throw error;
@@ -186,7 +223,7 @@ export async function sendTrackouSale(webhookPayload) {
     return { skipped: false, statusCode: response.status };
   } catch (error) {
     if (error && error.name === "AbortError") {
-      const timeoutError = new Error("Tempo limite excedido ao enviar evento para a Trackou.");
+      const timeoutError = new Error("Tempo limite excedido ao enviar webhook PagVeo para a Trackou.");
       timeoutError.statusCode = 504;
       throw timeoutError;
     }
