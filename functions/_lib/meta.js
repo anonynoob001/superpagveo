@@ -54,6 +54,10 @@ function requestIp(request) {
   return (forwarded.split(",")[0] || "").trim();
 }
 
+export function clientIp(request) {
+  return requestIp(request);
+}
+
 async function buildUserData(user = {}, request = {}) {
   const nameParts = clean(user.name, 120).split(/\s+/).filter(Boolean);
   const document = digits(user.document || user.cpf);

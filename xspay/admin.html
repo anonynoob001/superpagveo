@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Gateway PIX" />
+  <meta name="theme-color" content="#f8f7f4" />
+  <title>Controle de Gateways PIX</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f8f7f4;
+      --card: #ffffff;
+      --ink: #171717;
+      --muted: #66635c;
+      --line: #e7e3da;
+      --primary: #c26d08;
+      --primary-hover: #a55b06;
+      --primary-soft: #fdf3e3;
+      --green: #16a34a;
+      --green-soft: #ecfdf3;
+      --red: #dc2626;
+      --red-soft: #fef2f2;
+      --amber: #b45309;
+      --amber-soft: #fffbeb;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      padding: 20px 16px 40px;
+    }
+
+    .wrap {
+      width: 100%;
+      max-width: 480px;
+      margin: 0 auto;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .btn-ghost {
+      border: 1px solid var(--line);
+      background: var(--card);
+      color: var(--ink);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 8px 12px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+
+    .btn-ghost:active { transform: scale(0.98); }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 2px 10px rgba(23, 23, 23, 0.03);
+      margin-bottom: 14px;
+    }
+
+    .card-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .muted {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    .pin-form label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+
+    .pin-input {
+      width: 100%;
+      border: 1.5px solid var(--line);
+      background: #fff;
+      border-radius: 12px;
+      padding: 14px 16px;
+      font: inherit;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 0.25em;
+      text-align: center;
+      color: var(--ink);
+      outline: none;
+      margin-bottom: 12px;
+    }
+
+    .pin-input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(194, 109, 8, 0.14);
+    }
+
+    .btn-primary {
+      width: 100%;
+      border: 0;
+      border-radius: 12px;
+      background: var(--primary);
+      color: #fff;
+      font: inherit;
+      font-size: 15px;
+      font-weight: 600;
+      padding: 14px 16px;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+    }
+
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-primary:active { transform: scale(0.99); }
+    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    .banner {
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 13px;
+      line-height: 1.45;
+      margin-bottom: 14px;
+      border: 1px solid transparent;
+    }
+
+    .banner.ok {
+      background: var(--green-soft);
+      color: #14532d;
+      border-color: #bbf7d0;
+    }
+
+    .banner.warn {
+      background: var(--amber-soft);
+      color: #78350f;
+      border-color: #fde68a;
+    }
+
+    .banner.err {
+      background: var(--red-soft);
+      color: #991b1b;
+      border-color: #fecaca;
+    }
+
+    .health-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .health-box {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px;
+      background: #fcfbf9;
+    }
+
+    .health-name {
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    .health-state {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      margin-bottom: 6px;
+    }
+
+    .health-state.on { background: var(--green-soft); color: var(--green); }
+    .health-state.off { background: var(--red-soft); color: var(--red); }
+    .health-state.wait { background: #f3f1ec; color: var(--muted); }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .health-meta {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.35;
+      word-break: break-word;
+    }
+
+    .gw-option {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      width: 100%;
+      border: 1.5px solid var(--line);
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 10px;
+      background: #fff;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .gw-option:last-of-type { margin-bottom: 0; }
+
+    .gw-option.selected {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .gw-radio {
+      width: 20px;
+      height: 20px;
+      min-width: 20px;
+      border-radius: 50%;
+      border: 2px solid #c7c1b5;
+      margin-top: 2px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #fff;
+    }
+
+    .gw-option.selected .gw-radio {
+      border-color: var(--primary);
+    }
+
+    .gw-option.selected .gw-radio::after {
+      content: '';
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--primary);
+    }
+
+    .gw-label {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .gw-sub {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 2px;
+      line-height: 1.35;
+    }
+
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding-top: 14px;
+      margin-top: 14px;
+      border-top: 1px solid var(--line);
+    }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 50px;
+      height: 28px;
+      min-width: 50px;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: #d6d0c4;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.18s ease;
+    }
+
+    .slider::before {
+      content: '';
+      position: absolute;
+      width: 22px;
+      height: 22px;
+      left: 3px;
+      top: 3px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+      transition: transform 0.18s ease;
+    }
+
+    .switch input:checked + .slider { background: var(--green); }
+    .switch input:checked + .slider::before { transform: translateX(22px); }
+
+    .webhook-item {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #f5f3ee;
+      margin-top: 8px;
+      font-size: 12px;
+    }
+
+    .webhook-item strong {
+      display: block;
+      font-size: 12px;
+      margin-bottom: 3px;
+    }
+
+    .webhook-item code {
+      display: block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #3f3a34;
+      word-break: break-all;
+      font-size: 11.5px;
+    }
+
+    .save-space { margin-top: 16px; }
+    .hidden { display: none !important; }
+    .meta-footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+
+    .code-inline {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      background: rgba(0, 0, 0, 0.06);
+      padding: 1px 5px;
+      border-radius: 5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="brand">
+        <h1>Gateway PIX</h1>
+        <p>Alternar entre SkalePay e PagVeo</p>
+      </div>
+      <button id="btn-logout" class="btn-ghost hidden" type="button">Sair</button>
+    </div>
+
+    <div id="banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+    <section id="auth-view" class="card pin-form">
+      <form id="pin-form">
+        <label for="pin-input">Digite o PIN de acesso</label>
+        <input
+          id="pin-input"
+          class="pin-input"
+          type="password"
+          inputmode="numeric"
+          autocomplete="current-password"
+          placeholder="••••"
+          maxlength="24"
+          required
+        />
+        <button id="btn-unlock" class="btn-primary" type="submit">Entrar no painel</button>
+      </form>
+      <p class="muted" style="margin: 12px 0 0; text-align: center;">
+        Acesso rápido pelo celular para trocar o gateway em segundos.
+      </p>
+    </section>
+
+    <section id="panel-view" class="hidden">
+      <div id="persist-banner" class="banner hidden"></div>
+
+      <div class="card">
+        <div class="card-title-row">
+          <h2 class="card-title">Status das APIs</h2>
+          <button id="btn-refresh" class="btn-ghost" type="button">Atualizar status</button>
+        </div>
+        <div class="health-grid">
+          <div class="health-box">
+            <div class="health-name">SkalePay / XS Pay</div>
+            <div id="health-xspay-badge" class="health-state wait"><span class="dot"></span><span>Verificando</span></div>
+            <div id="health-xspay-meta" class="health-meta">Aguardando consulta...</div>
+          </div>
+          <div class="health-box">
+            <div class="health-name">PagVeo</div>
+            <div id="health-pagveo-badge" class="health-state wait"><span class="dot"></span><span>Verificando</span></div>
+            <div id="health-pagveo-meta" class="health-meta">Aguardando consulta...</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title-row">
+          <h2 class="card-title">Gateway principal</h2>
+          <span id="current-label" class="muted" style="font-weight: 600;"></span>
+        </div>
+
+        <button type="button" class="gw-option" data-gw="xspay">
+          <span class="gw-radio" aria-hidden="true"></span>
+          <span>
+            <span class="gw-label">SkalePay / XS Pay</span>
+            <span class="gw-sub">Usa <span class="code-inline">api.skalepayments.com.br</span> como prioridade na geração de PIX.</span>
+          </span>
+        </button>
+
+        <button type="button" class="gw-option" data-gw="pagveo">
+          <span class="gw-radio" aria-hidden="true"></span>
+          <span>
+            <span class="gw-label">PagVeo</span>
+            <span class="gw-sub">Usa <span class="code-inline">api.pagveo.com/v1</span> como prioridade na geração de PIX.</span>
+          </span>
+        </button>
+
+        <div class="switch-row">
+          <div>
+            <div style="font-size: 14px; font-weight: 600;">Fallback automático</div>
+            <div class="muted" style="font-size: 12.5px; margin-top: 2px;">
+              Se o principal falhar ou der timeout, tenta o outro gateway automaticamente.
+            </div>
+          </div>
+          <label class="switch" aria-label="Ativar fallback automático">
+            <input id="toggle-fallback" type="checkbox" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="save-space">
+          <button id="btn-save" class="btn-primary" type="button">Salvar alteração</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title" style="margin-bottom: 4px;">URLs de webhook</h2>
+        <p class="muted" style="margin: 0 0 8px;">Mantenha ambas cadastradas nos respectivos painéis para confirmar pagamentos pagos:</p>
+        <div class="webhook-item">
+          <strong>SkalePay / XS Pay</strong>
+          <code id="wh-xspay">/api/xspay-webhook</code>
+        </div>
+        <div class="webhook-item">
+          <strong>PagVeo</strong>
+          <code id="wh-pagveo">/api/pagveo-webhook</code>
+        </div>
+      </div>
+
+      <p id="updated-footer" class="meta-footer"></p>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      var STORAGE_KEY = 'gw_admin_pin';
+      var selectedGw = 'xspay';
+      var pin = '';
+      try { pin = sessionStorage.getItem(STORAGE_KEY) || ''; } catch (e) {}
+
+      var authView = document.getElementById('auth-view');
+      var panelView = document.getElementById('panel-view');
+      var banner = document.getElementById('banner');
+      var persistBanner = document.getElementById('persist-banner');
+      var btnLogout = document.getElementById('btn-logout');
+      var pinForm = document.getElementById('pin-form');
+      var pinInput = document.getElementById('pin-input');
+      var btnUnlock = document.getElementById('btn-unlock');
+      var btnRefresh = document.getElementById('btn-refresh');
+      var btnSave = document.getElementById('btn-save');
+      var toggleFallback = document.getElementById('toggle-fallback');
+      var currentLabel = document.getElementById('current-label');
+      var updatedFooter = document.getElementById('updated-footer');
+      var gwButtons = Array.prototype.slice.call(document.querySelectorAll('.gw-option'));
+
+      var origin = window.location.origin || '';
+      document.getElementById('wh-xspay').textContent = origin + '/api/xspay-webhook';
+      document.getElementById('wh-pagveo').textContent = origin + '/api/pagveo-webhook';
+
+      function showBanner(type, text) {
+        banner.className = 'banner ' + type;
+        banner.textContent = text;
+        banner.classList.remove('hidden');
+      }
+
+      function hideBanner() {
+        banner.classList.add('hidden');
+        banner.textContent = '';
+      }
+
+      function setSelectedGateway(gw) {
+        selectedGw = gw === 'pagveo' ? 'pagveo' : 'xspay';
+        gwButtons.forEach(function (btn) {
+          btn.classList.toggle('selected', btn.getAttribute('data-gw') === selectedGw);
+        });
+      }
+
+      function renderHealthBox(prefix, info) {
+        var badge = document.getElementById('health-' + prefix + '-badge');
+        var meta = document.getElementById('health-' + prefix + '-meta');
+        if (!info) {
+          badge.className = 'health-state wait';
+          badge.innerHTML = '<span class="dot"></span><span>Sem dados</span>';
+          meta.textContent = 'Toque em Atualizar status.';
+          return;
+        }
+        badge.className = 'health-state ' + (info.ok ? 'on' : 'off');
+        badge.innerHTML = '<span class="dot"></span><span>' + (info.ok ? 'Online' : 'Erro') + '</span>';
+        var parts = [];
+        if (info.message) parts.push(info.message);
+        if (typeof info.latencyMs === 'number') parts.push(info.latencyMs + ' ms');
+        if (!info.ok && info.status) parts.push('HTTP ' + info.status);
+        meta.textContent = parts.join(' • ');
+      }
+
+      function setHealthLoading() {
+        ['xspay', 'pagveo'].forEach(function (prefix) {
+          var badge = document.getElementById('health-' + prefix + '-badge');
+          var meta = document.getElementById('health-' + prefix + '-meta');
+          badge.className = 'health-state wait';
+          badge.innerHTML = '<span class="dot"></span><span>Verificando</span>';
+          meta.textContent = 'Testando conexão...';
+        });
+      }
+
+      function renderConfig(cfg) {
+        setSelectedGateway(cfg.active);
+        toggleFallback.checked = Boolean(cfg.autoFallback);
+        currentLabel.textContent = 'Ativo: ' + (cfg.label || (cfg.active === 'pagveo' ? 'PagVeo' : 'SkalePay / XS Pay'));
+
+        if (cfg.kvBound) {
+          persistBanner.className = 'banner ok';
+          persistBanner.innerHTML = '<strong>Persistência global ativa.</strong> Qualquer alteração feita aqui vale imediatamente para todos os acessos.';
+        } else {
+          persistBanner.className = 'banner warn';
+          persistBanner.innerHTML = '<strong>Atenção: KV não vinculado.</strong> Esta troca vale apenas na memória temporária. Para persistência global pelo celular na Cloudflare Pages: 1) Crie um KV e vincule como <span class="code-inline">GATEWAY_KV</span> em Settings → Bindings; ou 2) Edite a variável <span class="code-inline">ACTIVE_GATEWAY</span> (<span class="code-inline">xspay</span> ou <span class="code-inline">pagveo</span>) direto pelo painel da Cloudflare.';
+        }
+        persistBanner.classList.remove('hidden');
+
+        var sourceNames = {
+          kv: 'Cloudflare KV / arquivo local',
+          memory: 'Memória temporária',
+          env: 'Variável de ambiente',
+          default: 'Padrão do código'
+        };
+        var details = ['Origem: ' + (sourceNames[cfg.source] || cfg.source || 'desconhecida')];
+        if (cfg.updatedAt) {
+          try {
+            var dt = new Date(cfg.updatedAt);
+            if (!isNaN(dt.getTime())) {
+              details.push('Atualizado: ' + dt.toLocaleString('pt-BR'));
+            }
+          } catch (e) {}
+        }
+        updatedFooter.textContent = details.join(' • ');
+      }
+
+      function openPanel() {
+        authView.classList.add('hidden');
+        panelView.classList.remove('hidden');
+        btnLogout.classList.remove('hidden');
+      }
+
+      function openAuth() {
+        panelView.classList.add('hidden');
+        btnLogout.classList.add('hidden');
+        authView.classList.remove('hidden');
+        pinInput.value = '';
+        pinInput.focus();
+      }
+
+      function loadStatus(withHealth) {
+        if (!pin) return Promise.resolve();
+        if (withHealth) setHealthLoading();
+        btnRefresh.disabled = true;
+
+        return fetch('/api/gateway' + (withHealth ? '' : '?health=0'), {
+          method: 'GET',
+          headers: { 'x-admin-pin': pin },
+          cache: 'no-store'
+        }).then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            return { status: res.status, ok: res.ok, data: data };
+          });
+        }).then(function (result) {
+          btnRefresh.disabled = false;
+          if (result.status === 401) {
+            pin = '';
+            try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) {}
+            openAuth();
+            showBanner('err', 'PIN incorreto. Tente novamente.');
+            return;
+          }
+          if (!result.ok || !result.data || !result.data.success) {
+            showBanner('err', (result.data && result.data.error) || 'Não foi possível carregar o status.');
+            return;
+          }
+          openPanel();
+          renderConfig(result.data.config || {});
+          if (result.data.health) {
+            renderHealthBox('xspay', result.data.health.xspay);
+            renderHealthBox('pagveo', result.data.health.pagveo);
+          }
+        }).catch(function () {
+          btnRefresh.disabled = false;
+          showBanner('err', 'Erro de conexão ao consultar /api/gateway.');
+        });
+      }
+
+      gwButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          setSelectedGateway(btn.getAttribute('data-gw'));
+        });
+      });
+
+      pinForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        hideBanner();
+        var entered = (pinInput.value || '').trim();
+        if (!entered) return;
+        pin = entered;
+        btnUnlock.disabled = true;
+        btnUnlock.textContent = 'Verificando...';
+
+        loadStatus(true).then(function () {
+          btnUnlock.disabled = false;
+          btnUnlock.textContent = 'Entrar no painel';
+          if (pin) {
+            try { sessionStorage.setItem(STORAGE_KEY, pin); } catch (err) {}
+          }
+        });
+      });
+
+      btnRefresh.addEventListener('click', function () {
+        hideBanner();
+        loadStatus(true);
+      });
+
+      btnSave.addEventListener('click', function () {
+        hideBanner();
+        btnSave.disabled = true;
+        btnSave.textContent = 'Salvando...';
+
+        fetch('/api/gateway', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-admin-pin': pin
+          },
+          body: JSON.stringify({
+            active: selectedGw,
+            autoFallback: toggleFallback.checked
+          })
+        }).then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            return { status: res.status, ok: res.ok, data: data };
+          });
+        }).then(function (result) {
+          btnSave.disabled = false;
+          btnSave.textContent = 'Salvar alteração';
+          if (result.status === 401) {
+            pin = '';
+            try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) {}
+            openAuth();
+            showBanner('err', 'Sessão expirada. Digite o PIN novamente.');
+            return;
+          }
+          if (!result.ok || !result.data || !result.data.success) {
+            showBanner('err', (result.data && result.data.error) || 'Falha ao salvar alteração.');
+            return;
+          }
+          renderConfig(result.data.config || {});
+          var label = (result.data.config && result.data.config.label) || (selectedGw === 'pagveo' ? 'PagVeo' : 'SkalePay / XS Pay');
+          var fbText = toggleFallback.checked ? 'com fallback automático ativo' : 'sem fallback automático';
+          showBanner('ok', 'Salvo! Gateway principal agora é ' + label + ' (' + fbText + ').');
+        }).catch(function () {
+          btnSave.disabled = false;
+          btnSave.textContent = 'Salvar alteração';
+          showBanner('err', 'Erro de conexão ao salvar.');
+        });
+      });
+
+      btnLogout.addEventListener('click', function () {
+        pin = '';
+        try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) {}
+        hideBanner();
+        openAuth();
+      });
+
+      if (pin) {
+        loadStatus(true);
+      }
+    })();
+  </script>
+</body>
+</html>

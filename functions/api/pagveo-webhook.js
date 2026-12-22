@@ -11,6 +11,17 @@ function hexEqual(a, b) {
   return diff === 0;
 }
 
+function getSyncedSet() {
+  if (!globalThis.__ROOT_WEBHOOK_SYNCED) globalThis.__ROOT_WEBHOOK_SYNCED = new Set();
+  return globalThis.__ROOT_WEBHOOK_SYNCED;
+}
+
+function rememberSynced(key) {
+  const set = getSyncedSet();
+  if (set.size > 1000) set.clear();
+  set.add(key);
+}
+
 async function verifyPagVeoSignature(rawBody, signatureHeader) {
   const secret = cleanText(PAGVEO_WEBHOOK_SECRET, 256);
   if (!secret) return true;
@@ -173,14 +184,18 @@ export async function onRequestPost(context) {
     };
 
     if (status === "paid") {
+      const dedupKey = `${txnId}:paid`;
+      if (getSyncedSet().has(dedupKey)) {
+        return sendJson(200, { success: true, paid: true, status: "paid", duplicate: true });
+      }
       const sync = await syncPaidTransaction(transaction, request, fallbackCtx);
+      if (sync.synced) rememberSynced(dedupKey);
 
       console.info(JSON.stringify({
         route: "/api/pagveo-webhook",
         transactionId: txnId,
         status: "paid",
         success: true,
-        utmifySynced: sync.utmifySynced,
         trackouSynced: sync.trackouSynced,
         metaSynced: sync.metaSynced,
       }));
@@ -196,7 +211,12 @@ export async function onRequestPost(context) {
     }
 
     if (status === "refunded" || eventName === "cashin.refunded") {
+      const dedupKey = `${txnId}:refunded`;
+      if (getSyncedSet().has(dedupKey)) {
+        return sendJson(200, { success: true, paid: false, refunded: true, status: "refunded", duplicate: true });
+      }
       const sync = await syncRefundedTransaction(transaction, request, fallbackCtx);
+      if (sync.synced) rememberSynced(dedupKey);
       return sendJson(200, {
         success: true,
         paid: false,

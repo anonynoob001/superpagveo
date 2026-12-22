@@ -1,7 +1,6 @@
 import { PRODUCTS, cleanDigits, cleanText, pagveoRequest, sendJson } from "../_lib/pagveo.js";
-import { buildUtmifyOrder, clientIp, sendUtmifyOrder } from "../_lib/utmify.js";
 import { buildTrackouSale, sendTrackouSale } from "../_lib/trackou.js";
-import { sendMetaEvent } from "../_lib/meta.js";
+import { clientIp, sendMetaEvent } from "../_lib/meta.js";
 
 function logTrackingResult({ provider, event, transactionId, result }) {
   const base = { route: "/api/pix", provider, event, transactionId };
@@ -272,19 +271,6 @@ export async function onRequestPost(context) {
 
     const trackingTasks = [
       {
-        provider: "utmify",
-        event: "waiting_payment",
-        promise: sendUtmifyOrder(buildUtmifyOrder({
-          orderId: txnId,
-          status: "waiting_payment",
-          product: { id: upKey, ...product },
-          customer: { name, email, phone, document: cpf },
-          tracking,
-          createdAt: tracking.createdAt,
-          ip: buyerIp,
-        })),
-      },
-      {
         provider: "trackou",
         event: "cashin.created",
         promise: sendTrackouSale(buildTrackouSale({
@@ -338,13 +324,20 @@ export async function onRequestPost(context) {
         user: metaUser,
       }) });
     }
-    // O PIX já foi criado. Falha de rastreamento não pode impedir sua exibição.
-    const trackingResults = await Promise.allSettled(trackingTasks.map((task) => task.promise));
-    trackingResults.forEach((result, index) => logTrackingResult({
-      ...trackingTasks[index],
-      transactionId: txnId,
-      result,
-    }));
+    // O PIX já foi criado. Falha de rastreamento não pode impedir nem atrasar sua exibição.
+    const trackingPromise = Promise.allSettled(trackingTasks.map((task) => task.promise))
+      .then((results) => {
+        results.forEach((result, index) => logTrackingResult({
+          ...trackingTasks[index],
+          transactionId: txnId,
+          result,
+        }));
+      });
+    if (context && typeof context.waitUntil === "function") {
+      context.waitUntil(trackingPromise);
+    } else {
+      await trackingPromise;
+    }
 
     return sendJson(201, {
       success: true,

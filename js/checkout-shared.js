@@ -846,20 +846,54 @@ function _pixStartTimer() {
     }
     if (_pixTimerSecs <= 0) {
       clearInterval(_pixTimerInterval);
-      clearInterval(_pixPollInterval);
+      _pixStopPolling();
       el.textContent = '❌ Expirado';
     }
   }, 1000);
 }
 
+var _pixPollInFlight = false;
+var _pixPollAttempt = 0;
+var _pixPollVisibilityHandler = null;
+var _PIX_POLL_DELAYS = [6000, 10000, 15000, 20000, 30000];
+
+function _pixStopPolling() {
+  if (_pixPollInterval) {
+    clearTimeout(_pixPollInterval);
+    _pixPollInterval = null;
+  }
+  _pixPollInFlight = false;
+  if (_pixPollVisibilityHandler) {
+    document.removeEventListener('visibilitychange', _pixPollVisibilityHandler);
+    _pixPollVisibilityHandler = null;
+  }
+}
+
 function _pixStartPolling(txnId) {
-  clearInterval(_pixPollInterval);
-  _pixPollInterval = setInterval(function() {
-    fetch('/api/status?id=' + txnId)
+  _pixStopPolling();
+  _pixPollAttempt = 0;
+
+  function scheduleNext() {
+    if (_pixTimerSecs <= 0 || !_pixCurrentTxn || _pixCurrentTxn !== txnId) return;
+    if (document.hidden) return;
+    var delay = _PIX_POLL_DELAYS[Math.min(_pixPollAttempt, _PIX_POLL_DELAYS.length - 1)];
+    _pixPollInterval = setTimeout(runCheck, delay);
+  }
+
+  function runCheck() {
+    if (_pixTimerSecs <= 0 || !_pixCurrentTxn || _pixCurrentTxn !== txnId) {
+      _pixStopPolling();
+      return;
+    }
+    if (document.hidden || _pixPollInFlight) return;
+    _pixPollInFlight = true;
+    _pixPollAttempt++;
+    fetch('/api/status?id=' + encodeURIComponent(txnId))
       .then(function(r) { return r.json(); })
       .then(function(data) {
-        if (data.paid) {
-          clearInterval(_pixPollInterval);
+        _pixPollInFlight = false;
+        if (data && data.paid) {
+          _pixStopPolling();
           clearInterval(_pixTimerInterval);
           _pixMarkPaid(_pixCurrentUpKey, _pixCurrentTxn, _pixCurrentAmount);
           _pixClearPending(_pixCurrentUpKey);
@@ -872,15 +906,31 @@ function _pixStartPolling(txnId) {
               redirectToNextUpsell();
             }
           }, 2200);
+          return;
         }
+        scheduleNext();
       })
-      .catch(function() {});
-  }, 3000);
+      .catch(function() {
+        _pixPollInFlight = false;
+        scheduleNext();
+      });
+  }
+
+  _pixPollVisibilityHandler = function() {
+    if (document.hidden) {
+      if (_pixPollInterval) { clearTimeout(_pixPollInterval); _pixPollInterval = null; }
+    } else if (_pixTimerSecs > 0 && _pixCurrentTxn === txnId) {
+      if (_pixPollInterval) { clearTimeout(_pixPollInterval); _pixPollInterval = null; }
+      runCheck();
+    }
+  };
+  document.addEventListener('visibilitychange', _pixPollVisibilityHandler);
+  scheduleNext();
 }
 
 function _pixCloseModal() {
   _pixInFlight = false;
-  clearInterval(_pixPollInterval);
+  _pixStopPolling();
   clearInterval(_pixTimerInterval);
   var modal = document.getElementById('pix-modal');
   if (modal) modal.style.display = 'none';
@@ -892,11 +942,11 @@ function pixCheckNow(btn) {
   var msg = document.getElementById('pix-paid-check-msg');
   if (btn) { btn.disabled = true; btn.style.opacity = '.6'; }
   if (msg) { msg.style.display = 'block'; msg.textContent = 'Verificando seu pagamento...'; }
-  fetch('/api/status?id=' + _pixCurrentTxn)
+  fetch('/api/status?id=' + encodeURIComponent(_pixCurrentTxn))
     .then(function (r) { return r.json(); })
     .then(function (data) {
       if (data && data.paid) {
-        clearInterval(_pixPollInterval); clearInterval(_pixTimerInterval);
+        _pixStopPolling(); clearInterval(_pixTimerInterval);
         _pixMarkPaid(_pixCurrentUpKey, _pixCurrentTxn, _pixCurrentAmount);
         _pixClearPending(_pixCurrentUpKey);
         _pixFirePurchase();

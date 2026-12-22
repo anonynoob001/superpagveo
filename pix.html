@@ -625,6 +625,7 @@
                 totalSeconds--;
                 if (totalSeconds <= 0) {
                     clearInterval(countdownInterval);
+                    stopPolling();
                     timerEl.textContent = "00:00";
                     pixCodeEl.textContent = "PIX expirado. Gere um novo.";
                     setRetryState();
@@ -738,7 +739,7 @@
 
                 totalSeconds = 15 * 60;
                 startCountdown();
-                checkPayment();
+                startPolling();
             })
             .catch(function (err) {
                 console.error("[pix] erro:", err);
@@ -748,20 +749,63 @@
             });
         }
 
+        var pollTimer = null;
+        var pollAttempt = 0;
+        var pollErrors = 0;
+        var pollInFlight = false;
+        var POLL_DELAYS = [6000, 10000, 15000, 20000, 30000];
+        var pollVisibilityBound = false;
+
+        function stopPolling() {
+            if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+            pollInFlight = false;
+        }
+
+        function schedulePoll() {
+            if (!txnId || totalSeconds <= 0 || document.hidden) return;
+            var delay = POLL_DELAYS[Math.min(pollAttempt, POLL_DELAYS.length - 1)];
+            pollTimer = setTimeout(checkPayment, delay);
+        }
+
+        function startPolling() {
+            stopPolling();
+            pollAttempt = 0;
+            pollErrors = 0;
+            if (!pollVisibilityBound) {
+                pollVisibilityBound = true;
+                document.addEventListener("visibilitychange", function () {
+                    if (document.hidden) {
+                        if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+                    } else if (txnId && totalSeconds > 0) {
+                        if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+                        checkPayment();
+                    }
+                });
+            }
+            schedulePoll();
+        }
+
         function checkPayment() {
-            if (!txnId) return;
+            if (!txnId || totalSeconds <= 0 || document.hidden || pollInFlight) return;
+            pollInFlight = true;
+            pollAttempt++;
             fetch("/api/status?id=" + encodeURIComponent(txnId))
             .then(function (r) { return r.json(); })
             .then(function (data) {
-                if (data.paid) {
+                pollInFlight = false;
+                pollErrors = 0;
+                if (data && data.paid) {
                     clearInterval(countdownInterval);
+                    stopPolling();
                     window.location.href = nextStep + window.location.search;
                 } else {
-                    setTimeout(checkPayment, 5000);
+                    schedulePoll();
                 }
             })
             .catch(function () {
-                setTimeout(checkPayment, 5000);
+                pollInFlight = false;
+                pollErrors++;
+                if (pollErrors < 5) schedulePoll();
             });
         }
 

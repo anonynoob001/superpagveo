@@ -1,7 +1,6 @@
 import { PRODUCTS, cleanDigits, cleanText } from "./pagveo.js";
-import { buildUtmifyOrder, clientIp, sendUtmifyOrder } from "./utmify.js";
 import { buildTrackouMedEvent, buildTrackouSale, sendTrackouSale } from "./trackou.js";
-import { sendMetaEvent } from "./meta.js";
+import { clientIp, sendMetaEvent } from "./meta.js";
 
 export function customerFromTransaction(transaction, fallback = {}) {
   const user = (transaction && (transaction.payer || transaction.customer || transaction.user)) || fallback.user || {};
@@ -81,16 +80,6 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
 
   const approvedAt = metadata.payment_date || tx.paid_at || tx.updatedAt || fallback.updatedAt || new Date();
 
-  const utmifyPromise = sendUtmifyOrder(buildUtmifyOrder({
-    orderId: transactionId,
-    status: "paid",
-    product: { id: offer, ...product },
-    customer,
-    tracking: metadata,
-    createdAt: metadata.createdAt || tx.created_at || tx.createdAt || fallback.createdAt,
-    approvedDate: approvedAt,
-    ip: resolvedIp,
-  }));
   const trackouPromise = sendTrackouSale(buildTrackouSale({
     event: "cashin.paid",
     transactionId,
@@ -125,17 +114,14 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
     },
   });
 
-  const [utmifyResult, trackouResult, metaResult] = await Promise.allSettled([
-    utmifyPromise,
+  const [trackouResult, metaResult] = await Promise.allSettled([
     trackouPromise,
     metaPromise,
   ]);
-  const utmifySynced = utmifyResult.status === "fulfilled" && !utmifyResult.value.skipped;
   const trackouSynced = trackouResult.status === "fulfilled" && !trackouResult.value.skipped;
   const metaSynced = metaResult.status === "fulfilled" && metaResult.value.sent;
 
   [
-    { provider: "utmify", event: "paid", result: utmifyResult, success: utmifySynced },
     { provider: "trackou", event: "cashin.paid", result: trackouResult, success: trackouSynced },
     { provider: "meta", event: "Purchase", result: metaResult, success: metaSynced },
   ].forEach(({ provider, event, result, success }) => {
@@ -151,21 +137,19 @@ export async function syncPaidTransaction(transaction, request, fallback = {}) {
     }));
   });
 
-  const anySynced = utmifySynced || trackouSynced || metaSynced;
+  const anySynced = trackouSynced || metaSynced;
 
   if (!anySynced) {
     const failure = trackouResult.status === "rejected"
       ? trackouResult.reason
       : metaResult.status === "rejected"
         ? metaResult.reason
-        : utmifyResult.status === "rejected"
-          ? utmifyResult.reason
-          : new Error("Rastreamento de pagamento não configurado.");
+        : new Error("Rastreamento de pagamento não configurado.");
     failure.statusCode = Number(failure.statusCode) || 502;
     throw failure;
   }
 
-  return { synced: anySynced, utmifySynced, trackouSynced, metaSynced };
+  return { synced: anySynced, trackouSynced, metaSynced };
 }
 
 export async function syncRefundedTransaction(transaction, request, fallback = {}) {
@@ -181,7 +165,7 @@ export async function syncRefundedTransaction(transaction, request, fallback = {
   } = resolveOrderContext(transaction, request, fallback);
 
   if (!transactionId) {
-    return { synced: false, utmifySynced: false, trackouSynced: false, reason: "missing_transaction_id" };
+    return { synced: false, trackouSynced: false, reason: "missing_transaction_id" };
   }
 
   const refundedAt = tx.refunded_at || tx.updated_at || tx.updatedAt || fallback.updatedAt || new Date();
@@ -191,7 +175,7 @@ export async function syncRefundedTransaction(transaction, request, fallback = {
     name: cleanText(tx.description, 140) || "Pix",
   };
 
-  const trackouPromise = sendTrackouSale(buildTrackouSale({
+  const trackouResult = await sendTrackouSale(buildTrackouSale({
     event: "cashin.refunded",
     transactionId,
     transaction: tx,
@@ -202,55 +186,32 @@ export async function syncRefundedTransaction(transaction, request, fallback = {
     saleDate: refundedAt,
     ip: resolvedIp,
     userAgent: resolvedUa,
-  }));
-
-  const utmifyPromise = product
-    ? sendUtmifyOrder(buildUtmifyOrder({
-      orderId: transactionId,
-      status: "refunded",
-      product: resolvedProduct,
-      customer,
-      tracking: metadata,
-      createdAt: metadata.createdAt || tx.created_at || tx.createdAt || fallback.createdAt,
-      refundedDate: refundedAt,
-      ip: resolvedIp,
-    }))
-    : Promise.resolve({ skipped: true, reason: "missing_product" });
-
-  const [utmifyResult, trackouResult] = await Promise.allSettled([
-    utmifyPromise,
-    trackouPromise,
-  ]);
-  const utmifySynced = utmifyResult.status === "fulfilled" && !utmifyResult.value.skipped;
+  })).then(
+    (value) => ({ status: "fulfilled", value }),
+    (reason) => ({ status: "rejected", reason }),
+  );
   const trackouSynced = trackouResult.status === "fulfilled" && !trackouResult.value.skipped;
 
-  [
-    { provider: "utmify", event: "refunded", result: utmifyResult, success: utmifySynced },
-    { provider: "trackou", event: "cashin.refunded", result: trackouResult, success: trackouSynced },
-  ].forEach(({ provider, event, result, success }) => {
-    const reason = result.status === "rejected" ? result.reason : result.value;
-    console[success ? "info" : "error"](JSON.stringify({
-      route: "/api/payment-sync",
-      provider,
-      event,
-      transactionId,
-      success,
-      providerStatus: (reason && reason.providerStatus) || null,
-      message: success ? null : (reason && (reason.message || reason.reason)) || "tracking_failed",
-    }));
-  });
+  const reason = trackouResult.status === "rejected" ? trackouResult.reason : trackouResult.value;
+  console[trackouSynced ? "info" : "error"](JSON.stringify({
+    route: "/api/payment-sync",
+    provider: "trackou",
+    event: "cashin.refunded",
+    transactionId,
+    success: trackouSynced,
+    providerStatus: (reason && reason.providerStatus) || null,
+    message: trackouSynced ? null : (reason && (reason.message || reason.reason)) || "tracking_failed",
+  }));
 
-  if (!utmifySynced && !trackouSynced) {
+  if (!trackouSynced) {
     const failure = trackouResult.status === "rejected"
       ? trackouResult.reason
-      : utmifyResult.status === "rejected"
-        ? utmifyResult.reason
-        : new Error("Rastreamento de reembolso não configurado.");
+      : new Error("Rastreamento de reembolso não configurado.");
     failure.statusCode = Number(failure.statusCode) || 502;
     throw failure;
   }
 
-  return { synced: utmifySynced || trackouSynced, utmifySynced, trackouSynced };
+  return { synced: trackouSynced, trackouSynced };
 }
 
 export async function syncMedEvent({
