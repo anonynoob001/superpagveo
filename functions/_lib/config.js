@@ -8,3 +8,8 @@ export const META_PIXEL_ID = "28556546307345693";
 export const META_API_VERSION = "v25.0";
 export const META_TEST_EVENT_CODE = "";
 export const TRACKOU_PAGVEO_WEBHOOK_URL = "https://trackou.io/api/webhooks/pagveo/whk_0f090f26ca84a3039d55b5cae20968565422d8277a9c394649b85820309138ce";
+
+// APIs de CPF (podem ser sobrescritas via Environment Variables na Cloudflare)
+export const CPF_API_ELAIFLOW_USER = "b77d4e71eeeb5f5744b118acf8b84638";
+export const CPF_API_DNNL_TOKEN = "4097";
+export const CPF_API_ZAPGROUP_TOKEN = "8b00b8adc1f9cdc83f02d6c680b8d6fcce64e08c7907283a7c13e3616ac56635";

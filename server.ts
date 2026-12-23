@@ -7,6 +7,7 @@ import { onRequestPost as pixPost } from "./functions/api/pix.js";
 import { onRequestGet as statusGet } from "./functions/api/status.js";
 import { onRequestPost as trackPost } from "./functions/api/track.js";
 import { onRequestPost as pagveoWebhookPost } from "./functions/api/pagveo-webhook.js";
+import { onRequestPost as cpfPost } from "./functions/api/cpf.js";
 
 const app = express();
 const rootDir = process.cwd();
@@ -101,6 +102,7 @@ app.get("/api/status", adaptHandler(statusGet));
 app.post("/api/track", adaptHandler(trackPost));
 app.post("/api/pagveo-webhook", adaptHandler(pagveoWebhookPost));
 app.post("/api/skale-webhook", adaptHandler(pagveoWebhookPost));
+app.post("/api/cpf", adaptHandler(cpfPost));
 
 function detectExtensionlessMime(relativePath: string): string {
   const cleanRel = relativePath.replace(/^\/+/, "");
