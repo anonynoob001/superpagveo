@@ -415,25 +415,20 @@ fbq('track','PageView');
       localStorage.setItem('cpf', cpf);
 
       try {
-        const res = await fetch('/api/cpf', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ cpf })
-        });
-        const result = await res.json().catch(() => ({}));
-        if (!res.ok || !result || !result.success) {
-          throw new Error((result && result.error) || 'Não foi possível consultar o CPF agora.');
-        }
-        const data = result.data || {};
+        const result = await consultarCPF(cpf);
+        const data = (result && result.data) || {};
+        console.log('Resposta da API (' + (result && result.api) + '):', JSON.stringify(data, null, 2));
 
         const nome = data.nome || 'Cliente';
         const nomeMae = data.mae || '';
         const dataNasc = data.data || data.nascimento || '';
 
+        console.log('Nome:', nome, '| Mãe:', nomeMae, '| Nascimento:', dataNasc);
+
         if (!dataNasc) {
           btn.classList.remove('loading');
           btn.disabled = false;
-          alert('Não foi possível obter a data de nascimento. Tente novamente.');
+          alert('Não foi possível obter a data de nascimento. Verifique o console (F12) para ver a resposta da API.');
           return;
         }
 
@@ -573,9 +568,9 @@ fbq('track','PageView');
     integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg=="
     data-cf-beacon='{"version":"2024.11.0","token":"291788ee003a413395b0add202b81cef","r":1,"server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}'
     crossorigin="anonymous"></script>
+  <script src="apis-cpf.js"></script>
   <script src="js/front-boost.js?v=2" defer></script>
 
 </body>
 
-<!-- YW5vbnkgbm9vYg== -->
 </html>
