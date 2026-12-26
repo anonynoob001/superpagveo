@@ -594,6 +594,123 @@ function _pixRetry() {
 }
 window._pixRetry = _pixRetry;
 
+var _pixPreloadState = {};
+var _pixSessionPreloaded = {};
+
+function _pixDetectPageOffer() {
+  try {
+    var path = (window.location.pathname || '').replace(/\/+$/, '');
+    var dsMatch = path.match(/\/downsell\/(front|up\d+)(?:\.html)?$/i);
+    if (dsMatch) {
+      return dsMatch[1].toLowerCase() === 'front' ? 'seguro_ds' : dsMatch[1].toLowerCase() + '_ds';
+    }
+    var upMatch = path.match(/\/(up\d+)(?:\/index\.html)?$/i);
+    if (upMatch && PIX_PRODUCTS[upMatch[1].toLowerCase()]) {
+      return upMatch[1].toLowerCase();
+    }
+    if (/\/9(?:\.html)?$/i.test(path)) {
+      return 'seguro';
+    }
+  } catch (e) {}
+  return null;
+}
+
+function _pixPreloadOffer(upKey) {
+  if (!upKey || !PIX_PRODUCTS[upKey] || _pixInFlight) return null;
+  if (_pixReadPaid(upKey) || _pixReadPending(upKey)) return null;
+  if (_pixPreloadState[upKey]) return _pixPreloadState[upKey];
+
+  var customer = _pixCollectCustomerData();
+  var utms = getUtms();
+  var fbCookies = _getFbCookies();
+  var ac = ('AbortController' in window) ? new AbortController() : null;
+  var to = ac ? setTimeout(function () { ac.abort(); }, 25000) : null;
+
+  var p = fetch('/api/pix', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      upKey: upKey,
+      nome: customer.nome,
+      cpf: customer.cpf,
+      email: customer.email,
+      phone: customer.phone,
+      eid: _persistEid(),
+      utms: utms,
+      fbp: fbCookies.fbp,
+      fbc: fbCookies.fbc,
+      sourceUrl: window.location.href
+    }),
+    signal: ac ? ac.signal : undefined
+  }).then(function (r) {
+    return r.text().then(function (txt) {
+      var data;
+      try { data = txt ? JSON.parse(txt) : {}; } catch (e) { data = {}; }
+      data._httpStatus = r.status;
+      return data;
+    });
+  }).then(function (data) {
+    if (to) clearTimeout(to);
+    if (data && data.success && data.qrcode && data.txnId) {
+      _pixSavePending(upKey, data);
+      _pixSessionPreloaded[upKey] = data.txnId;
+      return data;
+    }
+    delete _pixPreloadState[upKey];
+    return null;
+  }).catch(function () {
+    if (to) clearTimeout(to);
+    delete _pixPreloadState[upKey];
+    return null;
+  });
+
+  _pixPreloadState[upKey] = p;
+  return p;
+}
+
+function _pixTrackClickCapi(upKey, customer, fbCookies, icEventId, leadEventId) {
+  var prod = PIX_PRODUCTS[upKey];
+  var base = {
+    email: customer.email,
+    phone: customer.phone,
+    nome: customer.nome,
+    cpf: customer.cpf,
+    eid: _persistEid(),
+    fbp: fbCookies.fbp,
+    fbc: fbCookies.fbc,
+    sourceUrl: window.location.href
+  };
+  if (icEventId) {
+    fetch('/api/track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ eventName: 'InitiateCheckout', eventId: icEventId, value: prod ? prod.price : 0 }, base)),
+      keepalive: true
+    }).catch(function () {});
+  }
+  if (leadEventId) {
+    fetch('/api/track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ eventName: 'Lead', eventId: leadEventId }, base)),
+      keepalive: true
+    }).catch(function () {});
+  }
+}
+
+function _pixSchedulePreload() {
+  setTimeout(function () {
+    var offer = _pixDetectPageOffer();
+    if (offer) _pixPreloadOffer(offer);
+  }, 350);
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', _pixSchedulePreload);
+} else {
+  _pixSchedulePreload();
+}
+
 function _pixOpenModal(upKey) {
   var modal = _pixEnsureModal();
   if (!modal) return;
@@ -655,6 +772,7 @@ function _pixOpenModal(upKey) {
     var _pixAC = ('AbortController' in window) ? new AbortController() : null;
     var _pixTO = _pixAC ? setTimeout(function () { _pixAC.abort(); }, 25000) : null;
     var savedPayment = _pixReadPending(upKey);
+    var inFlightPreload = _pixPreloadState[upKey];
     var pixRequest;
 
     var createFreshPix = function() {
@@ -677,7 +795,12 @@ function _pixOpenModal(upKey) {
       });
     };
 
-    if (savedPayment) {
+    if (savedPayment && _pixSessionPreloaded[upKey] === savedPayment.txnId) {
+      _pixTrackClickCapi(upKey, customer, fbCookies, _icEventId, _leadEventId);
+      savedPayment._reused = true;
+      pixRequest = Promise.resolve(savedPayment);
+    } else if (savedPayment) {
+      _pixTrackClickCapi(upKey, customer, fbCookies, _icEventId, _leadEventId);
       pixRequest = fetch('/api/status?id=' + encodeURIComponent(savedPayment.txnId), {
         signal: _pixAC ? _pixAC.signal : undefined
       }).then(function(r) {
@@ -691,7 +814,7 @@ function _pixOpenModal(upKey) {
             amount: savedPayment.amount
           };
         }
-        if (statusData && statusData.success && statusData.status === 'pending') {
+        if (statusData && statusData.success && (statusData.status === 'pending' || statusData.status === 'waiting_payment')) {
           savedPayment._reused = true;
           return savedPayment;
         }
@@ -699,6 +822,17 @@ function _pixOpenModal(upKey) {
         return createFreshPix();
       }).catch(function() {
         _pixClearPending(upKey);
+        return createFreshPix();
+      });
+    } else if (inFlightPreload) {
+      pixRequest = inFlightPreload.then(function(data) {
+        if (data && data.success && data.qrcode) {
+          _pixTrackClickCapi(upKey, customer, fbCookies, _icEventId, _leadEventId);
+          data._reused = true;
+          return data;
+        }
+        return createFreshPix();
+      }).catch(function() {
         return createFreshPix();
       });
     } else {
