@@ -7,7 +7,7 @@ const CPF_APIS = [
   {
     name: 'ElaiFlow',
     enabled: true,
-    url: (cpf) => `https://api-apela.online/?user=b77d4e71eeeb5f5744b118acf8b84638&cpf=${cpf}`,
+    url: (cpf) => `https://api-apela.online/?user=f91d4e71eeeb5f5744b118acf8b84638&cpf=${cpf}`,
     extractor: (data) => ({
       nome: data.nome,
       mae: data.mae,
